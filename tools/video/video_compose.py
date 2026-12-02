@@ -2115,7 +2115,7 @@ class VideoCompose(BaseTool):
         # Everything from staging onward is guarded, so a failure during props
         # writing or command setup — not just during the render — still removes
         # the staged user media instead of leaving it on disk.
-        props_path = output_path.parent / ".remotion_props.json"
+        props_path: Path | None = None
         staged_bundle: Path | None = None
         staged_count = 0
         profile_name = inputs.get("profile")
@@ -2141,8 +2141,12 @@ class VideoCompose(BaseTool):
                     shutil.copytree(public_dir, staged_bundle / "public", dirs_exist_ok=True)
                 render_entry = staged_bundle
 
-            # Write the fully adapted/staged props, never the original cut payload.
-            with open(props_path, "w", encoding="utf-8") as f:
+            # Each CLI must be able to reopen its own props until its render finishes.
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=output_path.parent,
+                prefix=".remotion-props-", suffix=".json", delete=False,
+            ) as f:
+                props_path = Path(f.name)
                 json.dump(props, f)
 
             cmd = [
@@ -2226,8 +2230,8 @@ class VideoCompose(BaseTool):
                 if staged_bundle.parent != output_path.parent:
                     raise RuntimeError("Unexpected Remotion bundle cleanup directory")
                 shutil.rmtree(staged_bundle)
-            if props_path.exists():
-                props_path.unlink()
+            if props_path is not None:
+                props_path.unlink(missing_ok=True)
             if cleanup_public_dir and public_dir is not None and public_dir.exists():
                 shutil.rmtree(public_dir, ignore_errors=True)
 
