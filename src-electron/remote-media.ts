@@ -1,63 +1,21 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, appendFile, rm } from 'node:fs/promises';
 import path from 'node:path';
-import type { NimiElectronAppBusinessServices } from '@nimiplatform/kit/shell/electron/main';
 import { MediaRenderer } from './media-runtime.js';
 import type { AudioPreparationInput, MediaRenderInput } from './media-contract.js';
 
 const MAX_BYTES = 128 * 1024 * 1024;
 type BlobRecord = { owner: string; file: string; size: number; received: number; mimeType: string; touched: number; digest?: string; result?: boolean };
 type MediaJob = { owner: string; state: 'running' | 'completed' | 'failed'; inputIds: string[]; result?: Record<string, unknown>; error?: string; work: Promise<void> };
-const object = (properties: Record<string, unknown>, required: string[] = []) => JSON.stringify({ type: 'object', additionalProperties: false, properties, required });
-const id = { type: 'string', minLength: 8, maxLength: 80, pattern: '^[a-zA-Z0-9-]+$' };
-const result = JSON.stringify({ type: 'object', additionalProperties: true });
-const descriptor = (name: string, displayName: string, effect: string, inputSchemaJson: string, description: string) => ({ name, displayName, effect, inputSchemaJson, description, outputSchemaJson: result, supportsCancel: false, retryPolicy: 'none' });
 
 /** App media work only. No Runtime proxy, filesystem path, secret or native data identity crosses this boundary. */
 export class RemoteMediaProvider {
   private closed = false;
   private blobs = new Map<string, BlobRecord>();
   private jobs = new Map<string, MediaJob>();
-  private currentCall: Promise<unknown> | undefined;
+  private activeCalls = new Set<Promise<void>>();
   private closing: Promise<void> | undefined;
-  error = '';
-  constructor(private services: NimiElectronAppBusinessServices, private media: MediaRenderer, private root: string) { void this.run(); }
-  private async run() {
-    try {
-      await this.services.integration.registerProvider({ integrationId: 'openmontage.media.v1', displayName: 'OpenMontage PC media studio',
-        skill: 'Prepare and render OpenMontage media on this PC. Projects and approvals remain owned by the consuming App. Transfer bounded media objects, start one explicitly identified operation, then read its existing result. Never repeat an uncertain render or access another client’s media.',
-        operations: [
-          descriptor('inspect','Check PC media tools','read',object({}), 'Read Python, FFmpeg and Remotion readiness.'),
-          descriptor('pipeline','Read production pipeline','read',object({ pipelineId: { type:'string',maxLength:128 }, stage:{type:'string',maxLength:128} }), 'Read the packaged OpenMontage pipeline and stage instructions.'),
-          descriptor('checkpoint','Validate a production checkpoint','write',object({ input:{type:'object',additionalProperties:true} },['input']), 'Validate this App-owned workflow transition with the existing media worker. No project files are shared between client registrations.'),
-          descriptor('subtitles','Format subtitle sidecars','read',object({ cues:{type:'array',maxItems:10000,items:{type:'object',additionalProperties:false,properties:{start:{type:'number'},end:{type:'number'},text:{type:'string',maxLength:4000}},required:['start','end','text']}} },['cues']), 'Produce SRT and VTT from actual reviewed cues.'),
-          descriptor('upload','Stage source media','write',object({ action:{type:'string',enum:['begin','append','finish']},id,name:{type:'string',maxLength:250},mimeType:{type:'string',maxLength:128},size:{type:'integer',minimum:1,maximum:MAX_BYTES},offset:{type:'integer',minimum:0},data:{type:'string',maxLength:87384} },['action']), 'Stage up to 128 MiB in ordered 64 KiB chunks. IDs are private to the Runtime-verified client and expire with this Host.'),
-          descriptor('render.start','Start a reviewed render','write',object({ renderId:id,scenes:{type:'array',minItems:1,maxItems:100,items:{type:'object',additionalProperties:false,required:['visual'],properties:{visual:id,narration:id,durationSeconds:{type:'number',minimum:0},sourceInSeconds:{type:'number',minimum:0},visualAssetId:{type:'string',maxLength:128},narrationAssetId:{type:'string',maxLength:128}}}},music:id,editDecisions:{type:'object',additionalProperties:true},subtitles:{type:'object',additionalProperties:true} },['renderId','scenes']), 'Start one reviewed media render using this client’s staged inputs. Read the original renderId after a disconnect; never resubmit it.'),
-          descriptor('audio.start','Prepare source audio','write',object({ operationId:id,source:id,startSeconds:{type:'number',minimum:0},endSeconds:{type:'number',minimum:0} },['operationId','source']), 'Extract real audio for transcription. No AI execution occurs in this operation.'),
-          descriptor('operation.read','Read media operation','read',object({ id },['id']), 'Read the original operation and actual result reference. An unknown ID must not be treated as success or automatically replayed.'),
-          descriptor('operation.stop','Stop media operation','write',object({ id },['id']), 'Cancel only this client’s known PC media operation.'),
-          descriptor('operation.release','Release delivered media copies','write',object({ id },['id']), 'Remove only this client’s completed temporary operation after its result is safely saved in the App. Original App assets are not affected.'),
-          descriptor('result.read','Read completed media','read',object({ id,offset:{type:'integer',minimum:0} },['id']), 'Read up to 128 KiB of this client’s completed media, with actual size and SHA-256.'),
-        ],
-      });
-      while (!this.closed) {
-        const poll = await this.services.integration.pollProvider({ waitMs: 25000 });
-        for (const call of poll.calls) {
-          if (this.closed) return;
-          let resultJson = '{}', errorCode = '';
-          try {
-            this.currentCall = this.dispatch(call.consumerRef, call.operation, JSON.parse(call.inputJson));
-            resultJson = JSON.stringify(await this.currentCall);
-            if (Buffer.byteLength(resultJson) > 1024 * 1024) throw new Error('Media operation result exceeds 1 MiB.');
-          } catch (cause) { errorCode = 'OPENMONTAGE_MEDIA_FAILED'; this.error = cause instanceof Error ? cause.message : String(cause); }
-          finally { this.currentCall = undefined; }
-          if (this.closed) return;
-          try { await this.services.integration.completeProvider({ callId: call.callId, resultJson, errorCode }); }
-          catch (cause) { this.error = String(cause); /* Delivery failure never repeats the media operation. */ }
-        }
-      }
-    } catch (cause) { if (!this.closed) this.error = String(cause); }
-  }
+  constructor(private media: MediaRenderer, private root: string) {}
   private blob(owner: string, id: string, complete = true) {
     const record = this.blobs.get(id);
     if (!record || record.owner !== owner || (complete && record.received !== record.size)) throw new Error('This client has no complete media with that ID.');
@@ -67,6 +25,15 @@ export class RemoteMediaProvider {
     const record = this.jobs.get(id);
     if (!record || record.owner !== owner) throw new Error('This client has no media operation with that ID.');
     return record;
+  }
+  /** Directly invokes one media operation for a verified caller over Mode-2 pc-app-tunnel. */
+  handleOperation(owner: string, operation: string, input: Record<string, unknown>): Promise<unknown> {
+    const call = this.dispatch(owner, operation, input);
+    const tracked = call.then(() => undefined, () => undefined).finally(() => {
+      this.activeCalls.delete(tracked);
+    });
+    this.activeCalls.add(tracked);
+    return call;
   }
   private async dispatch(owner: string, operation: string, input: Record<string, any>): Promise<unknown> {
     if (this.closed || !owner) throw new Error('The PC media scope ended.');
@@ -136,7 +103,7 @@ export class RemoteMediaProvider {
     return {id};
   }
   close(): Promise<void> {
-    return this.closing ??= (async()=>{this.closed=true;await this.currentCall?.catch(()=>undefined);await this.media.dispose();await Promise.all([...this.jobs.values()].map(job=>job.work));
+    return this.closing ??= (async()=>{this.closed=true;await Promise.all([...this.activeCalls]);await this.media.dispose();await Promise.all([...this.jobs.values()].map(job=>job.work));
       // This directory is a unique Host-owned temporary child, never a project or asset root.
       if (!path.basename(this.root).startsWith('openmontage-remote-')) throw new Error('Unexpected remote media cleanup directory.');
       await rm(this.root,{recursive:true,force:true});this.blobs.clear();this.jobs.clear();})();

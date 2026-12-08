@@ -4,6 +4,11 @@ import { app, BrowserWindow, ipcMain, Menu, protocol, session, webContents } fro
 import { randomUUID } from 'node:crypto';
 import { configureNimiElectronAppHostProfile } from '@nimiplatform/kit/shell/electron/host-profile';
 import { RemoteMediaProvider } from './remote-media.js';
+import {
+  OPENMONTAGE_TUNNEL_ROUTES,
+  createMediaTunnelServer,
+  createRemoteTunnelController,
+} from './media-tunnel.js';
 import { MediaRenderer } from './media-runtime.js';
 import { registerOpenMontageMediaBridge } from './media-bridge.js';
 import { resolveMediaRuntimePaths } from './media-runtime.js';
@@ -11,6 +16,7 @@ import {
   isAllowedElectronRendererUrl,
   registerNimiElectronAppAssetProtocolScheme,
   registerNimiElectronAppBridge,
+  type RegisteredNimiElectronAppBridge,
 } from '@nimiplatform/kit/shell/electron/main';
 
 declare const __NIMI_ELECTRON_PRODUCTION__: boolean;
@@ -31,7 +37,6 @@ const productionRendererUrl = pathToFileURL(path.join(appRoot, 'dist', 'index.ht
 const developmentRendererUrl = readDevelopmentRendererUrl();
 const rendererUrl = developmentRendererUrl || productionRendererUrl;
 const allowedRendererUrls = [rendererUrl];
-let remoteMedia: RemoteMediaProvider | undefined;
 
 app.setName("OpenMontage");
 app.setAppUserModelId(NATIVE_BUNDLE_IDENTIFIER);
@@ -50,28 +55,80 @@ void app.whenReady().then(async () => {
       resourcesPath: process.resourcesPath,
     }),
   });
+  let bridge: RegisteredNimiElectronAppBridge | undefined;
+  const remoteTunnel = createRemoteTunnelController({
+    createProvider: () => {
+      const root = path.join(app.getPath('temp'), 'openmontage-remote-' + randomUUID());
+      return new RemoteMediaProvider(
+        new MediaRenderer(resolveMediaRuntimePaths({
+          appRoot,
+          scratchRoot: path.join(root, 'worker'),
+          packaged: app.isPackaged,
+          resourcesPath: process.resourcesPath,
+        })),
+        root,
+      );
+    },
+    createServer: createMediaTunnelServer,
+    startTunnel: async (server, onClosed) => {
+      if (!bridge) {
+        throw new Error('OpenMontage Electron bridge is not registered.');
+      }
+      return await bridge.startLocalAppTunnel({
+        baseUrl: server.baseUrl,
+        routes: OPENMONTAGE_TUNNEL_ROUTES,
+        locationPolicy: 'strip',
+        onClosed,
+      });
+    },
+    onError: (error) => {
+      process.stderr.write(
+        `[openmontage-tunnel] Failed to start Mode-2 pc-app-tunnel: ${error instanceof Error ? error.message : String(error)}\n`,
+      );
+    },
+  });
+
+  let quitting = false;
   let finishingQuit = false;
   app.on('before-quit', (event) => {
     if (finishingQuit) return;
     event.preventDefault();
-    void Promise.all([media.dispose(),remoteMedia?.close()]).then(() => {
+    if (quitting) return;
+    quitting = true;
+    const activeBridge = bridge;
+    bridge = undefined;
+    void (async () => {
+      try {
+        activeBridge?.unregister();
+      } catch (error: unknown) {
+        process.stderr.write('OpenMontage bridge unregister failed: ' + String(error) + '\n');
+      }
+      await Promise.all([
+        media.dispose().catch((error: unknown) => {
+          process.stderr.write('OpenMontage media cleanup failed: ' + String(error) + '\n');
+        }),
+        remoteTunnel.dispose('OpenMontage application quitting', { permanent: true }).catch((error: unknown) => {
+          process.stderr.write('OpenMontage remote tunnel cleanup failed: ' + String(error) + '\n');
+        }),
+      ]);
+    })().finally(() => {
       finishingQuit = true;
       app.quit();
-    }).catch((error: unknown) => {
-      process.stderr.write('OpenMontage media cleanup failed: ' + String(error) + '\n');
     });
   });
-  registerNimiElectronAppBridge({
+
+  bridge = registerNimiElectronAppBridge({
     appId: APP_ID,
     allowedRendererUrls,
     assetMediaPlatform: { protocol, webRequest: session.defaultSession.webRequest, webContents },
     ipcMain,
-    onSessionReady: (services) => {
-      void remoteMedia?.close();
-      const root = path.join(app.getPath('temp'), 'openmontage-remote-'+randomUUID());
-      remoteMedia = new RemoteMediaProvider(services,new MediaRenderer(resolveMediaRuntimePaths({appRoot,scratchRoot:path.join(root,'worker'),packaged:app.isPackaged,resourcesPath:process.resourcesPath})),root);
+    onSessionReady: () => {
+      void remoteTunnel.start();
     },
-    onSessionInvalidated: () => { void remoteMedia?.close(); remoteMedia=undefined; },
+    onSessionInvalidated: () => {
+      void media.dispose().catch(() => undefined);
+      void remoteTunnel.dispose('OpenMontage session invalidated');
+    },
   });
   await createMainWindow();
   app.on('activate', () => {
