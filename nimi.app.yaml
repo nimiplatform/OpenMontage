@@ -1,21 +1,116 @@
+schema_version: 2
 app_id: openmontage.studio
 public_slug: openmontage
-display_name: OpenMontage
-version: 0.1.4
 profile: standalone
-manifest_role: submitted-input
+carriers:
+  - native
+  - web
+  - mobile
+surface_tone: auto
+access_mode: auth-required
+locales:
+  en:
+    display_name: OpenMontage
+    summary: Produce narrated videos from source footage and generated media, with transcription, subtitles and local rendering powered by Nimi.
+  zh:
+    display_name: OpenMontage
+    summary: 先改剧本、审阅每个分镜和配图，试听旁白后再交给主电脑合成 720p 视频。
 app_access:
   - runtime.consume
-  - integration.provide
-  - integration.consume
-capability_contract_refs:
-  - text.generate
-  - image.generate
-  - audio.synthesize
-  - audio.transcribe
-  - video.generate
-  - music.generate
-required_standardized_feature_refs: []
+  - remote.tunnel
+ai_slots:
+  - slot_id: main
+    capability_contract: text.generate
+    required: true
+    label: Script & Scene Planning
+    description: Writes and revises scripts, scene plans, and production stage artifacts.
+  - slot_id: image
+    capability_contract: image.generate
+    required: false
+    label: Storyboard Visuals
+    description: Generates scene illustrations for storyboard review cards.
+  - slot_id: narration
+    capability_contract: audio.synthesize
+    required: false
+    label: Scene Narration
+    description: Synthesizes voiceover audio for each scene.
+  - slot_id: transcribe
+    capability_contract: audio.transcribe
+    required: false
+    label: Source Transcription
+    description: Transcribes imported video and audio footage for production planning.
+  - slot_id: video
+    capability_contract: video.generate
+    required: false
+    label: Scene Video Generation
+    description: Generates video clips from scene prompts or first-frame images.
+  - slot_id: music
+    capability_contract: music.generate
+    required: false
+    label: Soundtrack Generation
+    description: Generates background music tracks for the finished film.
+remote_access:
+  mode: pc-app-tunnel
+  routes:
+    - path: /api/media/inspect
+      methods:
+        - GET
+      kind: http
+    - path: /api/media/pipeline
+      methods:
+        - POST
+      kind: http
+    - path: /api/media/checkpoint
+      methods:
+        - POST
+      kind: http
+    - path: /api/media/subtitles
+      methods:
+        - POST
+      kind: http
+    - path: /api/media/upload
+      methods:
+        - POST
+      kind: http
+    - path: /api/media/renders
+      methods:
+        - POST
+      kind: http
+    - path: /api/media/audio
+      methods:
+        - POST
+      kind: http
+    - path: /api/media/operations/:id
+      methods:
+        - GET
+      kind: http
+    - path: /api/media/operations/:id/stop
+      methods:
+        - POST
+      kind: http
+    - path: /api/media/operations/:id/release
+      methods:
+        - POST
+      kind: http
+    - path: /api/media/results/:id
+      methods:
+        - GET
+      kind: http
+storage_policy:
+  kind: nimi-mediated-default
+build:
+  output_dir: dist-web
+  build_command: pnpm run build:web
+  test_command: pnpm run test:app
+  targets:
+    windows-x86_64:
+      payload_path: dist-electron-package/openmontage-nimi-app-shell-win32-x64
+      runtime_entry: payload/openmontage-nimi-app-shell.exe
+      build_command: pnpm run build:electron:production
+    macos-aarch64:
+      payload_path: dist-electron-package/openmontage-nimi-app-shell-darwin-arm64
+      runtime_entry: payload/openmontage-nimi-app-shell.app/Contents/MacOS/openmontage-nimi-app-shell
+      build_command: pnpm run build:electron:production
 safety_profile:
   intended_audience: general
   content_descriptors: []
@@ -57,88 +152,114 @@ safety_profile:
     commercial_features: []
     sensitive_data_categories: []
   high_impact_decision_uses: []
-storage_policy:
-  kind: nimi-mediated-default
 metadata:
-  summary: "Produce narrated videos from source footage and generated media, with transcription, subtitles and local rendering powered by Nimi."
   icon: assets/app-icon.png
   release_notes: RELEASE_NOTES.md
   author: OpenMontage contributors
   homepage_url: https://github.com/nimiplatform/OpenMontage
   support_url: https://github.com/nimiplatform/OpenMontage/issues
   storefront:
-    category: video-media
+    schema_version: 2
     default_locale: en
+    primary_genre: video-media
+    secondary_genres:
+      - creative-studio
+    tag_ids:
+      - video
+      - audio
+      - editing
+    brand:
+      accent_color: "#EFAE45"
+      surface_tone: dark
     locales:
       en:
-        tags:
-          - Video Production
-          - Storyboard
-          - AI Narration
-          - Subtitles
-          - Local Rendering
+        tagline: Turn a brief into a narrated film, one scene at a time.
         highlights:
-          - title: Stage-Gated Backlot Studio
-            description: Review and edit scripts, scene plans, and filmstrip assets at explicit approval gates before local composition.
-          - title: Explainer & Hybrid Timelines
-            description: Build narrated image explainers or mix imported footage, generated clips, images, and speech on one 720p timeline.
-          - title: Transcription & Subtitle Tools
-            description: Transcribe source audio ranges through Nimi, build narration-timed paragraph cues, export SRT/VTT, or burn captions locally.
-          - title: Local Remotion & Remote Companion
-            description: Render MP4 locally with bundled Remotion and FFmpeg, and connect the hosted Web studio to your primary PC via Nimi.
+          - id: write
+            title: Review the script
+            description: Start with a brief or source material and adjust the words and visuals for each scene.
+            showcase_id: storyboard
+          - id: compose
+            title: Render on your computer
+            description: Run the studio in a browser, approve the picture and voiceover, then play the finished MP4.
+            showcase_id: render
+          - id: subtitles
+            title: Time the subtitles
+            description: Adjust individual cues and export SRT or VTT, or burn the captions into a new render.
+            showcase_id: captions
       zh:
-        display_name: OpenMontage
-        summary: 基于 Nimi 编排素材与生成媒体，制作带旁白和字幕的视频，并在本地完成 720p 合成渲染。
-        introduction: NIMI_APP.zh.md
-        tags:
-          - 视频制作
-          - 分镜审阅
-          - 旁白配音
-          - 字幕合成
-          - 本地渲染
+        tagline: 把一段材料做成有画面、有旁白的短片。
+        introduction_file: NIMI_APP.zh.md
         highlights:
-          - title: 分阶段审阅的 Backlot 制片台
-            description: 从创作方案、剧本到分镜素材逐段确认并修订，避免盲目重复生成，每步决策与任务记录清晰留档。
-          - title: 图文解说与混合素材时间线
-            description: 支持快速图文解说与混合素材制作，可将导入的实拍视频、图片与 Nimi 生成素材编排进同一部 720p 成片。
-          - title: 源素材转写与字幕校对烧录
-            description: 按时间段转写导入音视频并导出文本，依据实际旁白时长生成段落字幕，支持 SRT/VTT 导出与本地烧录。
-          - title: 本地 Remotion 合成与跨端协作
-            description: 内置 Python、Remotion 与 FFmpeg 完成本地渲染；保持主 PC 开启即可通过官方网页端协作调用本地合成。
+          - id: write
+            title: 先审剧本和分镜
+            description: 从文字或已有素材出发，逐场修改画面和旁白。
+            showcase_id: storyboard
+          - id: compose
+            title: 用自己的电脑合成视频
+            description: 在网页制片台确认画面与配音，交给主电脑合成，返回浏览器播放 MP4。
+            showcase_id: render
+          - id: subtitles
+            title: 按语音时长校准字幕
+            description: 调整字幕文本与起止时间，导出 SRT、VTT，或把字幕烧入新成片。
+            showcase_id: captions
     media:
-      cover:
-        path: assets/storefront/cover.webp
-      gallery:
-        - id: studio-board
-          kind: image
-          path: assets/storefront/01-studio-board.webp
+      capsule_wide:
+        default: assets/storefront/editing-reel.webp
+        alt:
+          en: A metal editing reel on an amber-lit cutting table.
+          zh: 暖色剪辑台上的金属胶片卷。
+      hero_banner:
+        default: assets/storefront/backlot-hero.webp
+        alt:
+          en: A strip of film curls past a reel on the right of a dark editing table.
+          zh: 深色剪辑台右侧，胶片从金属卷盘上舒展开来。
+        focal_point:
+          x: 0.7
+          y: 0.5
+      showcase:
+        - id: render
+          kind: poster
+          target_carrier: hosted-web
+          is_fictional_sample: true
+          title:
+            en: Play the finished film
+            zh: 播放完成的短片
           caption:
-            en: "Production overview: stage progress rail, approved screenplay sheet, model decisions, and recorded activity log"
-            zh: 制作总览：三阶段进度轨、已确认剧本页、模型与合成决策以及活动记录
-        - id: storyboard-review
-          kind: image
-          path: assets/storefront/02-storyboard-review.webp
+            en: The Web studio receives the rendered paper-plane film from the primary PC.
+            zh: 主电脑完成《纸飞机的滑翔》后，可在网页制片台直接播放。
+          default: assets/storefront/06-web-film.webp
+          alt:
+            en: Web studio preview of the red paper-plane film.
+            zh: 网页制片台中红色纸飞机的成片预览。
+        - id: storyboard
+          kind: poster
+          target_carrier: desktop
+          is_fictional_sample: true
+          title:
+            en: Review a scene
+            zh: 审阅单个分镜
           caption:
-            en: "Storyboard filmstrip and scene inspector: audition each narration segment, review images, and edit prompts independently"
-            zh: 分镜与素材审阅：胶片带逐段试听旁白，点选单场景查看高清配图并修订标题、旁白与画面描述
-        - id: render-delivery
-          kind: image
-          path: assets/storefront/03-render-delivery.webp
+            en: Open a scene to edit its script, inspect the picture, and review the narration.
+            zh: 打开分镜，校对剧本、检查配图并试听旁白。
+          default: assets/storefront/02-storyboard-review.webp
+          alt:
+            en: Scene inspector with an illustration and its editable narration.
+            zh: 场景审阅面板展示配图与可修改的旁白。
+        - id: captions
+          kind: poster
+          target_carrier: desktop
+          is_fictional_sample: true
+          title:
+            en: Edit subtitle cues
+            zh: 校准字幕时间
           caption:
-            en: "Local Remotion render & export: preview the composed 1280 × 720 MP4 with burned subtitles and export directly"
-            zh: 本地 Remotion 成片与交付：预览已烧录字幕的 1280 × 720 MP4 并一键导出成片
-        - id: subtitle-editor
-          kind: image
-          path: assets/storefront/04-subtitle-editor.webp
-          caption:
-            en: "Subtitle editor: adjust placement, font size, and narration-timed cues, export SRT/VTT, or burn captions into the render"
-            zh: 字幕校对与烧录：调整字幕位置、合成字号与逐条起止时间，支持导出 SRT/VTT 或重新合成烧录
-        - id: workflow-chooser
-          kind: image
-          path: assets/storefront/05-workflow-chooser.webp
-          caption:
-            en: "Workflow chooser: pick Quick Image Explainer or Basic Hybrid production with transparent stage gates and scope status"
-            zh: 选择制作流程：按需开启快速图文解说或混合素材制作，清晰展示各确认阶段与当前支持范围
+            en: Match subtitle timings to the recorded narration and choose the on-screen placement.
+            zh: 对照旁白修改每条字幕的时间和显示位置。
+          default: assets/storefront/04-subtitle-editor.webp
+          alt:
+            en: Subtitle editor with cue times and placement options.
+            zh: 字幕编辑器中的起止时间与位置设置。
 local_development:
   web:
     command: pnpm run dev:web-renderer

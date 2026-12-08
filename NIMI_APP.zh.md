@@ -18,13 +18,13 @@
 
 视频合成与音频处理在桌面端内置的 Python、Node、Remotion 和 FFmpeg 环境中本地运行，无需用户额外配置本地媒体工具链。
 
-## 网页端与 Android 协作访问
+## 在浏览器或 Android 上制作
 
-- 使用网页端或 Android 客户端时，请保持主 PC 上的 Nimi Home 与 **OpenMontage 0.1.3 及以上版本** 处于运行状态。较早的 PC 目录版本 **0.1.0** 仅消费 AI 能力，不提供远程媒体合成服务。
-- 使用同一 Nimi 账号登录，在主 PC 的 Home 中完成首次来源确认，并在 **Integrations** 中允许 `openmontage.media.v1` 媒体操作。
-- 网页端可从 [nimi.ai 上的 OpenMontage 页面](https://nimi.ai/apps/openmontage) 选择 **在浏览器中打开**（可用时）。首次接入请核对 Home 显示的来源为 `https://openmontage.nimi.xyz` 后再批准。
-- Android 端当前支持制作快速图文解说，并通过系统保存选择器导出 MP4 与字幕文件；请选择保存路径并保持应用开启直到提示完成。系统选择器短暂导致 Runtime 断开后，返回应用会自动重连，不会重复生成或重复合成。Android 端的源素材导入与完整混合素材流程仍在验证中。
-- AI 推理运行在所连主 PC 的 Runtime 上，本地合成运行在主 PC 的 OpenMontage 桌面应用中。若合成过程中断线，重连后请选择 **读取原合成结果** 核对原任务，应用不会盲目重复提交。请在结果保存完成前保持 PC 端应用开启，关闭应用可能导致尚未取回的临时合成结果不可用。
+在主电脑打开 Nimi Home 和 OpenMontage。从 [OpenMontage 应用页](https://nimi.ai/apps/openmontage) 进入网页制片台，使用同一 Nimi 账号登录。顶栏的连接按钮可查看电脑连接状态、重连或退出应用。
+
+在 Nimi Home 为网页制片台授权本次需要的 OpenMontage 媒体操作。随后可在网页编排剧本、生成配图与旁白，让主电脑合成视频，最后回到浏览器播放或下载。网页、桌面与 Android 各有自己的项目库。
+
+如果合成过程中断线，请重连并选择 **读取原合成结果**。在结果保存前保持电脑端 OpenMontage 开启。Android 可通过系统文件选择器保存 MP4 和字幕，保存完成前请保持应用打开。Android 上的素材导入和完整混合制作流程仍待验证。
 
 ## 数据去向与费用说明
 

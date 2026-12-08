@@ -18,13 +18,13 @@ Produce narrated 720p videos from topic briefs, imported source footage, and AI-
 
 Video composition and audio preparation run locally in the desktop App using bundled Python, Node, Remotion, and FFmpeg — no separate media toolchain installation is required.
 
-## Web and Android companion access
+## Working from a browser or Android
 
-- Keep Nimi Home and OpenMontage **0.1.3 or later** open on your primary PC. Earlier PC Catalog version **0.1.0** only consumes AI and does not provide the remote media studio required by Web and Android.
-- Sign in with the same Nimi account, confirm the source in Home, and allow `openmontage.media.v1` media operations under **Integrations**.
-- For Web, open the [OpenMontage page on nimi.ai](https://nimi.ai/apps/openmontage) and choose **Open in browser** when available. On first use, verify that Home shows `https://openmontage.nimi.xyz` before approving the source.
-- On Android, you can create a quick image explainer and save finished MP4 and subtitle files through the system Save picker. Keep the App open until it reports completion; if the system picker briefly disconnects Runtime, returning reconnects without repeating generation or composition. Source import and the complete hybrid workflow on Android are still being verified.
-- AI runs on the connected primary PC Runtime; local composition runs in the PC App. If a connection drops during composition, reconnect and choose **读取原合成结果** to check the original operation instead of submitting a duplicate render. Keep the PC App open until the result is saved; closing it can make an uncollected media result unavailable.
+Keep Nimi Home and OpenMontage open on your primary PC. Open the browser studio from the [OpenMontage App page](https://nimi.ai/apps/openmontage) and sign in with the same Nimi account. The connection button at the top shows the computer connection and lets you reconnect or sign out.
+
+In Nimi Home, allow the browser studio to use the media operations it needs from OpenMontage on that computer. The browser can then prepare a storyboard, generate pictures and narration, request a render, and play or download the result. Desktop, browser and Android projects each have their own library.
+
+If the connection drops during a render, reconnect and choose **读取原合成结果** to collect the original job. Keep the PC App open until the result is saved. On Android, keep the App open while choosing where to save the MP4 or subtitles. Android footage import and the complete hybrid workflow have limited verification.
 
 ## Data handling and costs
 
