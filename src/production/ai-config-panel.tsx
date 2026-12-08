@@ -20,6 +20,8 @@ export function AIConfigPanel({ open, onClose }: { open: boolean; onClose: () =>
   if (!open) return null;
 
   const openSlot = (slotId: string) => {
+    dialogRef.current?.close();
+    onClose();
     getNimiShell()?.openModelDrawer(slotId);
   };
 
@@ -28,6 +30,14 @@ export function AIConfigPanel({ open, onClose }: { open: boolean; onClose: () =>
       ref={dialogRef}
       className="om-ai-dialog"
       aria-label="AI 设置"
+      onClickCapture={(event) => {
+        const target = event.target;
+        const slotId = target instanceof Element ? target.closest('nimi-model-pill')?.getAttribute('slot-id') : null;
+        if (slotId) {
+          event.stopPropagation();
+          openSlot(slotId);
+        }
+      }}
       onCancel={(event) => {
         event.preventDefault();
         onClose();
