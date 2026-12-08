@@ -4,52 +4,66 @@ import { build } from 'esbuild';
 import { mkdir, mkdtemp, access } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-await mkdir('.nimi/local/test', { recursive: true });
-await build({ entryPoints: ['src-electron/remote-media.ts'], outfile: '.nimi/local/test/remote-media.mjs', bundle: true, platform: 'node', format: 'esm' });
-const { RemoteMediaProvider } = await import(pathToFileURL(path.resolve('.nimi/local/test/remote-media.mjs')));
 
-// A protocol/ownership regression. No fixture worker output is product evidence.
+await mkdir('.nimi/local/test', { recursive: true });
+await build({
+  entryPoints: ['src-electron/remote-media.ts'],
+  outfile: '.nimi/local/test/remote-media.mjs',
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+});
+const { RemoteMediaProvider } = await import(
+  pathToFileURL(path.resolve('.nimi/local/test/remote-media.mjs'))
+);
+
+// A protocol/ownership regression over Mode-2 pc-app-tunnel operations.
+// No fixture worker output is product evidence.
 test('staged media and operation IDs stay with their real caller; uncertain work is never repeated', async () => {
   const root = await mkdtemp(path.resolve('.nimi/local/test/openmontage-remote-'));
-  const calls = [], completions = new Map(); let deliver, sequence = 0, renderCount = 0;
-  const drain = () => { if (deliver && calls.length) { const resolve = deliver; deliver = undefined; resolve({ calls: [calls.shift()] }); } };
-  const services = { integration: {
-    registerProvider: async input => { assert.equal(input.integrationId, 'openmontage.media.v1'); },
-    pollProvider: () => new Promise(resolve => { deliver = resolve; drain(); }),
-    completeProvider: async output => { completions.get(output.callId)(output); completions.delete(output.callId); },
-  } };
-  const provider = new RemoteMediaProvider(services, {
-    render: async () => { renderCount++; throw new Error('fixture: media worker failed'); },
-    dispose: async () => {},
-  }, root);
-  const invoke = (consumerRef, operation, input) => new Promise(resolve => {
-    const callId = String(++sequence); completions.set(callId, resolve);
-    calls.push({ callId, consumerRef, operation, inputJson: JSON.stringify(input) }); drain();
-  });
-  const success = async (operation, input) => { const output = await invoke('owner-a', operation, input); assert.equal(output.errorCode, ''); return JSON.parse(output.resultJson); };
+  let renderCount = 0;
+  const provider = new RemoteMediaProvider(
+    {
+      render: async () => {
+        renderCount++;
+        throw new Error('fixture: media worker failed');
+      },
+      dispose: async () => {},
+    },
+    root,
+  );
+  const call = (owner, operation, input) => provider.handleOperation(owner, operation, input);
   try {
-    const { id } = await success('upload', { action: 'begin', size: 4, mimeType: 'image/png' });
-    assert.equal((await invoke('owner-b', 'upload', { action: 'append', id, offset: 0, data: 'dGVzdA==' })).errorCode, 'OPENMONTAGE_MEDIA_FAILED');
-    assert.equal((await invoke('owner-a', 'upload', { action: 'finish', id })).errorCode, 'OPENMONTAGE_MEDIA_FAILED');
-    assert.equal((await invoke('owner-a', 'upload', { action: 'append', id, offset: 1, data: 'dGVzdA==' })).errorCode, 'OPENMONTAGE_MEDIA_FAILED');
-    await success('upload', { action: 'append', id, offset: 0, data: 'dGVzdA==' });
-    await success('upload', { action: 'finish', id });
-    const chunk = await success('result.read', { id, offset: 0 });
+    const { id } = await call('owner-a', 'upload', { action: 'begin', size: 4, mimeType: 'image/png' });
+    await assert.rejects(call('owner-b', 'upload', { action: 'append', id, offset: 0, data: 'dGVzdA==' }));
+    await assert.rejects(call('owner-a', 'upload', { action: 'finish', id }));
+    await assert.rejects(call('owner-a', 'upload', { action: 'append', id, offset: 1, data: 'dGVzdA==' }));
+    await call('owner-a', 'upload', { action: 'append', id, offset: 0, data: 'dGVzdA==' });
+    await call('owner-a', 'upload', { action: 'finish', id });
+    const chunk = await call('owner-a', 'result.read', { id, offset: 0 });
     assert.equal(Buffer.from(chunk.data, 'base64').toString(), 'test');
     assert.equal(chunk.nextOffset, 4);
     assert.match(chunk.digest, /^sha256:[a-f0-9]{64}$/);
-    assert.equal((await invoke('owner-b', 'result.read', { id, offset: 0 })).errorCode, 'OPENMONTAGE_MEDIA_FAILED');
+    await assert.rejects(call('owner-b', 'result.read', { id, offset: 0 }));
+
     const request = { renderId: 'render-original', scenes: [{ visual: id }] };
-    await success('render.start', request);
-    const state = await success('operation.read', { id: request.renderId });
+    await call('owner-a', 'render.start', request);
+    let state = await call('owner-a', 'operation.read', { id: request.renderId });
+    while (state.state === 'running') {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      state = await call('owner-a', 'operation.read', { id: request.renderId });
+    }
     assert.equal(state.state, 'failed');
     assert.match(state.error, /media worker failed/);
-    const other = await invoke('owner-b', 'operation.read', { id: request.renderId });
-    const missing = await invoke('owner-a', 'operation.read', { id: 'missing-operation' });
-    assert.deepEqual(JSON.parse(other.resultJson), { state: 'unknown' });
-    assert.equal(other.resultJson, missing.resultJson);
-    assert.equal((await invoke('owner-a', 'render.start', request)).errorCode, 'OPENMONTAGE_MEDIA_FAILED');
+
+    const other = await call('owner-b', 'operation.read', { id: request.renderId });
+    const missing = await call('owner-a', 'operation.read', { id: 'missing-operation' });
+    assert.deepEqual(other, { state: 'unknown' });
+    assert.deepEqual(other, missing);
+    await assert.rejects(call('owner-a', 'render.start', request));
     assert.equal(renderCount, 1);
-  } finally { await provider.close(); }
+  } finally {
+    await provider.close();
+  }
   await assert.rejects(access(root));
 });
