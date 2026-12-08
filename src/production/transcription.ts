@@ -19,7 +19,7 @@ export async function transcribeSource(input: {
   if (!same && job && !['completed', 'failed', 'canceled', 'timeout'].includes(job.status)) throw new Error('原转写任务仍在运行，请先继续或取消原任务，再更改范围。');
   if (!same) job = null;
   if (!job || ['failed', 'canceled', 'timeout'].includes(job.status)) {
-    await assertConfiguration(client, input.approvedRevision, 'audio.transcribe');
+    await assertConfiguration(client, { transcribe: input.approvedRevision }, 'audio.transcribe');
     if (input.stopped()) throw new Error('已停止转写。');
     const operationId = crypto.randomUUID(); input.onPreparation(operationId);
     let audio;
@@ -28,11 +28,34 @@ export async function transcribeSource(input: {
     if (input.stopped()) throw new Error('已停止转写。');
     state = { ...options, pendingSubmission: true }; await input.onChange(state);
     try {
-      await assertConfiguration(client, input.approvedRevision, 'audio.transcribe');
+      await assertConfiguration(client, { transcribe: input.approvedRevision }, 'audio.transcribe');
       if (input.stopped()) throw new Error('已停止转写。');
     } catch (cause) { await input.onChange({ ...state, pendingSubmission: false }); throw cause; }
     try {
-      job = (await client.ai.scenarioJobs.submit({ type: 'speech-transcribe', mimeType: audio.mimeType, language: options.language.trim(), timestamps: options.timestamps, prompt: '', responseFormat: options.timestamps ? 'json' : 'text', audioSource: { type: 'bytes', bytes: new Uint8Array(audio.bytes) } })).job;
+      const uploaded = await client.ai.artifacts.upload({
+        bytes: new Uint8Array(audio.bytes),
+        mimeType: audio.mimeType,
+      });
+      job = (
+        await client.ai.scenarioJobs.submit(
+          {
+            type: 'speech-transcribe',
+            mimeType: audio.mimeType,
+            language: options.language.trim(),
+            timestamps: options.timestamps,
+            prompt: '',
+            responseFormat: options.timestamps ? 'json' : 'text',
+            inputs: [
+              {
+                role: 'source',
+                mediaKind: 'audio',
+                ref: { artifactId: uploaded.artifactId },
+              },
+            ],
+          },
+          { selection: { slotId: 'transcribe' } },
+        )
+      ).job;
     } catch (cause) {
       const reason = cause && typeof cause === 'object' && 'reasonCode' in cause ? String(cause.reasonCode).toLowerCase() : '';
       if (['sdk_local_app_input_invalid', 'ai-input-invalid', 'ai-media-spec-invalid', 'ai-media-option-unsupported'].includes(reason)) await input.onChange({ ...state, pendingSubmission: false });
@@ -44,7 +67,8 @@ export async function transcribeSource(input: {
   try {
     if (input.stopped() && !['completed', 'failed', 'canceled', 'timeout'].includes(job.status)) job = (await client.ai.scenarioJobs.cancel(job.jobId, 'User stopped OpenMontage transcription')).job;
     const result = await completedJob(client, job, input.onStatus);
-    if (!result.transcriptionText.trim()) throw new Error('转写任务已结束，但服务没有返回转写文本。请检查原任务结果。');
-    await input.onChange({ ...state, text: same && previous?.edited ? previous.text : result.transcriptionText, originalText: result.transcriptionText, edited: same ? previous?.edited : false, error: undefined });
+    const transcriptText = result.transcription?.text ?? '';
+    if (!transcriptText.trim()) throw new Error('转写任务已结束，但服务没有返回转写文本。请检查原任务结果。');
+    await input.onChange({ ...state, text: same && previous?.edited ? previous.text : transcriptText, originalText: transcriptText, edited: same ? previous?.edited : false, error: undefined });
   } finally { input.onJob(null); }
 }

@@ -1,11 +1,12 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import type { NimiAppRuntimeClient } from '@nimiplatform/sdk/app';
+import type { NimiAppScope } from '@nimiplatform/app-shell';
 import type { OpenMontageMedia } from '../../src-electron/media-contract.js';
 
 export type MontagePlatform = Readonly<{
   kind: 'desktop' | 'web' | 'android';
   connected: boolean;
-  client: NimiAppRuntimeClient;
+  scope: NimiAppScope;
+  client: NimiAppScope['client'];
   media: OpenMontageMedia;
   deliverFile(blob: Blob, name: string): Promise<void>;
 }>;

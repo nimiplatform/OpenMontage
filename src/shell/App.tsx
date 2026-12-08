@@ -1,31 +1,63 @@
-import { WorkbenchRuntimeGate } from '../workbench-core/index.js';
-import { NimiToaster } from '@nimiplatform/kit/ui';
-import { AuthenticatedShell } from './authenticated-shell.js';
+import { useEffect, useMemo, useState } from 'react';
+import { waitForNimiShell } from '@nimiplatform/app-shell';
+import { BacklotWorkspace } from '../production/backlot-workspace.js';
 import { MontagePlatformProvider, downloadFile } from '../production/platform.js';
-import { getNimiLocalAppClient } from './auth/local-app-client.js';
 import {
-  appTitle,
-  clearTargetRuntimeGate,
-  resolveTargetRuntimeGate,
-  targetRuntimeGateCopy,
-  targetRuntimeGateErrorMessage,
-} from './workbench-target-adapter.js';
-
-const nativePlatform = {kind:'desktop' as const,connected:true,client:getNimiLocalAppClient(),media:window.openMontageMedia!,deliverFile:downloadFile};
+  EMPTY_DESKTOP_SHELL_STATE,
+  resolveDesktopShellState,
+  subscribeNimiShellLifecycle,
+  type DesktopShellState,
+} from './shell-state.js';
 
 export function App() {
+  const [shellState, setShellState] = useState<DesktopShellState>(EMPTY_DESKTOP_SHELL_STATE);
+
+  useEffect(() => {
+    let active = true;
+    let cleanup: (() => void) | undefined;
+
+    void waitForNimiShell().then((shell) => {
+      if (!active) return;
+      const sync = () => {
+        if (!active) return;
+        setShellState((previous) => resolveDesktopShellState(shell, previous));
+      };
+      const handleRevoked = () => {
+        if (!active) return;
+        setShellState(EMPTY_DESKTOP_SHELL_STATE);
+      };
+      sync();
+      cleanup = subscribeNimiShellLifecycle(shell, {
+        onSync: sync,
+        onRevoked: handleRevoked,
+      });
+    });
+
+    return () => {
+      active = false;
+      cleanup?.();
+    };
+  }, []);
+
+  const platform = useMemo(() => {
+    if (!shellState.scope || !window.openMontageMedia) return null;
+    return {
+      kind: 'desktop' as const,
+      connected: true,
+      scope: shellState.scope,
+      client: shellState.scope.client,
+      media: window.openMontageMedia,
+      deliverFile: downloadFile,
+    };
+  }, [shellState.scope]);
+
+  if (!platform || !shellState.viewKey) {
+    return null;
+  }
+
   return (
-    <>
-      <WorkbenchRuntimeGate
-        appTitle={appTitle}
-        copy={targetRuntimeGateCopy}
-        resolve={resolveTargetRuntimeGate}
-        clear={clearTargetRuntimeGate}
-        toErrorMessage={targetRuntimeGateErrorMessage}
-      >
-        <MontagePlatformProvider platform={nativePlatform}><AuthenticatedShell /></MontagePlatformProvider>
-      </WorkbenchRuntimeGate>
-      <NimiToaster />
-    </>
+    <MontagePlatformProvider key={shellState.viewKey} platform={platform}>
+      <BacklotWorkspace />
+    </MontagePlatformProvider>
   );
 }

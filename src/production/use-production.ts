@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { NimiAIConfigSnapshot } from '@nimiplatform/sdk';
+import { getNimiShell } from '@nimiplatform/app-shell';
 import type { MediaRenderResult, MediaSceneInput, PipelineCheckpoint, PipelineDefinition, ProductionStage } from '../../src-electron/media-contract.js';
 import { useMontagePlatform } from './platform.js';
 import { renderInputKey, MediaOperationStateError } from './render-recovery.js';
-import { assertConfiguration, ConfigurationChangedError, generateSceneMedia, measureMediaDuration, type GeneratedMedia, type SceneGeneration, type SourceMedia, type SourceTranscription } from './generation.js';
+import { assertConfiguration, ConfigurationChangedError, generateSceneMedia, measureMediaDuration, parseSlotRevisions, readAllSlotConfigs, type GeneratedMedia, type OpenMontageAIConfig, type SceneGeneration, type SourceMedia, type SourceTranscription } from './generation.js';
 import { transcribeSource } from './transcription.js';
 import { narrationCues, validateCues, type SubtitleTrack } from './subtitles.js';
 import { parseStoryboard, storyboardMessages, type StoryScene } from './storyboard.js';
@@ -36,6 +36,7 @@ export function useProductionController() {
   const [project, setProject] = useState(newProductionProject);
   const projectRef = useRef(project);
   const restored = useRef(false);
+  const projectOpened = useRef(false);
   const repository=useMemo(()=>new ProductionProjectStore(client,restored.current?projectRef.current:undefined),[client]);
   const [loaded, setLoaded] = useState(false);
   const [pipelines, setPipelines] = useState<PipelineDefinition[]>([]);
@@ -50,7 +51,7 @@ export function useProductionController() {
   const [voices, setVoices] = useState<readonly { voiceId: string; name: string }[]>([]);
   const [voiceError, setVoiceError] = useState('');
   const [voicesLoaded, setVoicesLoaded] = useState(false);
-  const [displayedConfig, setDisplayedConfig] = useState<NimiAIConfigSnapshot | null>(null);
+  const [displayedConfig, setDisplayedConfig] = useState<OpenMontageAIConfig | null>(null);
   const { material, duration, storyboard, assets } = project;
   const needsConfirmation = project.needsConfirmation || project.checkpoints.scene_plan?.metadata?.ai_config_revision !== displayedConfig?.revision;
   const [busy, setBusy] = useState<BusyStep>(null);
@@ -86,9 +87,9 @@ export function useProductionController() {
   const refreshVoices = useCallback(async () => {
     setVoicesLoaded(false); setVoices([]); setVoiceError(''); setDisplayedConfig(null);
     try {
-      const snapshot = await client.aiConfig.get();
+      const snapshot = await readAllSlotConfigs(client);
       setDisplayedConfig(snapshot);
-      const result = await client.aiConfig.listOptions({ kind: 'preset-voices' });
+      const result = await client.aiConfig.listOptions({ kind: 'preset-voices', slotId: 'narration' });
       if (result.kind !== 'preset-voices') throw new Error('音色列表格式不正确。');
       setVoices(result.options); setVoicesLoaded(true);
     } catch (cause) { setVoiceError(errorMessage(cause)); }
@@ -112,6 +113,7 @@ export function useProductionController() {
       if (disposed) return;
       setLibrary(projects);
       if (previous) {
+        projectOpened.current = true;
         updateProject(previous);
         if (previous.output) setVideo(await repository.readVideo(previous.output));
         const unfinished = Object.values(previous.checkpoints).find((entry) => entry.status === 'failed');
@@ -121,11 +123,19 @@ export function useProductionController() {
     })().catch((cause) => { if (!disposed) { setLoadError('无法打开项目：' + errorMessage(cause)); setSaveStatus('读取失败'); } });
     void refreshVoices();
     void refreshPipeline();
-    return () => { disposed = true; };
+    const shell = getNimiShell();
+    const onSlotChange = () => {
+      if (!disposed) void refreshVoices();
+    };
+    shell?.addEventListener('nimi:slot-change', onSlotChange);
+    return () => {
+      disposed = true;
+      shell?.removeEventListener('nimi:slot-change', onSlotChange);
+    };
   }, [repository, connected, refreshPipeline, refreshVoices, updateProject]);
 
   useEffect(() => {
-    if (!loaded || busy || !connected) return;
+    if (!projectOpened.current || !loaded || busy || !connected) return;
     const timer = setTimeout(() => { void saveProject().catch(() => undefined); }, 350);
     return () => clearTimeout(timer);
   }, [project, loaded, busy, connected, saveProject]);
@@ -165,10 +175,10 @@ export function useProductionController() {
     try {
       await saveProject(updateProject({ checkpoints: {}, needsConfirmation: true }));
       await checkpoint('scene_plan', 'in_progress', {});
-      const snapshot = await client.aiConfig.get();
-      await assertConfiguration(client, snapshot.revision, 'text.generate');
+      const snapshot = await client.aiConfig.get({ slotId: 'main' });
+      await assertConfiguration(client, { main: snapshot.revision }, 'text.generate');
       if (stopRequested.current) throw new Error('已停止准备方案。');
-      const stream = await client.ai.text.streamTurn({ messages: storyboardMessages(material, duration, project.sceneCount), maxTokens: Math.max(3000, (project.sceneCount || 8) * 500) });
+      const stream = await client.ai.text.streamTurn({ messages: storyboardMessages(material, duration, project.sceneCount), maxTokens: Math.max(3000, (project.sceneCount || 8) * 500), selection: { slotId: 'main' } });
       textCancel.current = () => stream.cancel();
       let output = ''; let completed = false; let traceId = '';
       try {
@@ -195,9 +205,9 @@ export function useProductionController() {
     try {
       const plan = parseStoryboard(JSON.stringify(storyboard));
       if (!displayedConfig) throw new Error('请先在 AI 设置中确认制作模型。');
-      const revision = displayedConfig.revision;
-      await assertConfiguration(client, revision);
-      const options = await client.aiConfig.listOptions({ kind: 'preset-voices' });
+      const revisions = displayedConfig.slotRevisions;
+      await assertConfiguration(client, revisions);
+      const options = await client.aiConfig.listOptions({ kind: 'preset-voices', slotId: 'narration' });
       if (options.kind !== 'preset-voices' || (options.options.length > 0 && !options.options.some((voice) => voice.voiceId === projectRef.current.voiceId))) throw new Error('请先选择当前语音模型可用的旁白音色。');
       if (stopRequested.current) throw new Error('已停止继续生成。');
       await checkpoint('scene_plan', 'completed', { scene_plan: scenePlanArtifact(projectRef.current) }, true);
@@ -208,7 +218,7 @@ export function useProductionController() {
           if (stopRequested.current) throw new Error('已停止后续生成。已完成素材会保留。');
           operation = '场景 ' + (index + 1) + ' · ' + (kind === 'image' ? '生成配图' : '生成旁白');
           setProgress(operation);
-          await generateSceneMedia({ client, scene, kind, existing: projectRef.current.assets[index], approvedRevision: revision,
+          await generateSceneMedia({ client, scene, kind, existing: projectRef.current.assets[index], approvedRevision: revisions[kind],
             projectId: projectRef.current.id, voiceId: projectRef.current.voiceId,
             stopped: () => stopRequested.current,
             onChange: async (change) => {
@@ -345,12 +355,12 @@ export function useProductionController() {
       updateProject({ needsConfirmation: true, output: undefined, checkpoints: {} }); setVideo(undefined); setError(null);
     } catch (cause) { setError(errorMessage(cause)); }
   };
-  const configurationCommitted = useCallback(() => { updateProject({ needsConfirmation: true }); void refreshVoices(); }, [refreshVoices, updateProject]);
   const openProject = async (id: string, pipelineId = 'nimi-image-explainer') => {
     setError(null); setLoaded(false);
     try {
-      await saveProject();
+      if (projectOpened.current) await saveProject();
       const selected = id ? await repository.load(id) : newProductionProject(pipelineId);
+      projectOpened.current = true;
       projectRef.current = selected; setProject(selected);
       setVideo(selected.output ? await repository.readVideo(selected.output) : undefined);
       setLoaded(true); setSaveStatus(id ? '项目已打开' : '新项目');
@@ -414,13 +424,14 @@ export function useProductionController() {
       const context = await media.pipelineContext({ pipelineId: projectRef.current.pipelineId, stage });
       if (context.type !== 'stage') throw new Error('阶段上下文不完整。');
       if (!displayedConfig) throw new Error('请先确认 AI 配置。');
-      await assertConfiguration(client, displayedConfig.revision, 'text.generate');
+      const mainRevision = { main: displayedConfig.slotRevisions.main };
+      await assertConfiguration(client, mainRevision, 'text.generate');
       let correction: { output: string; validationError: string } | undefined;
       let artifacts: Record<string, Record<string, unknown>> = {};
       let traceId = '';
       for (let attempt = 0; attempt < 2; attempt++) {
-        await assertConfiguration(client, displayedConfig.revision, 'text.generate');
-        const stream = await client.ai.text.streamTurn({ messages: stageMessages(projectRef.current, context, modelSummary, correction), maxTokens: 4096 });
+        await assertConfiguration(client, mainRevision, 'text.generate');
+        const stream = await client.ai.text.streamTurn({ messages: stageMessages(projectRef.current, context, modelSummary, correction), maxTokens: 4096, selection: { slotId: 'main' } });
         textCancel.current = () => stream.cancel();
         let text = ''; let complete = false;
         try {
@@ -508,9 +519,9 @@ export function useProductionController() {
   const generateWorkflowAssets = async () => {
     const current = projectRef.current;
     if (!current.storyboard || !displayedConfig) throw new Error('请先完成分镜与 AI 配置。');
-    const approvedRevision = current.checkpoints.scene_plan?.metadata?.ai_config_revision;
-    if (typeof approvedRevision !== 'string') throw new Error('请先确认分镜使用的 AI 配置。');
-    await assertConfiguration(client, approvedRevision);
+    const approvedRevisions = parseSlotRevisions(current.checkpoints.scene_plan?.metadata?.ai_config_revision);
+    if (!approvedRevisions) throw new Error('请先确认分镜使用的 AI 配置。');
+    await assertConfiguration(client, approvedRevisions);
     const plannedScenes = (current.artifacts?.scene_plan?.scenes || []) as { required_assets?: Record<string, unknown>[] }[];
     const plannedMusic = plannedScenes.flatMap((scene) => scene.required_assets || []).filter((asset) => asset.type === 'music');
     const musicRequests = [...new Set(plannedMusic.map((asset) => String(asset.source_asset_id || asset.description)))];
@@ -524,7 +535,7 @@ export function useProductionController() {
     const neededCapabilities = new Set<string>(current.storyboard.scenes.filter((scene) => !scene.sourceAssetId).map((scene) => scene.visualKind === 'video' ? 'video.generate' : 'image.generate'));
     if (current.narrationEnabled !== false && current.storyboard.scenes.some((scene) => scene.narration.trim())) neededCapabilities.add('audio.synthesize');
     if (musicPrompt && !sourceMusic) neededCapabilities.add('music.generate');
-    await assertConfiguration(client, approvedRevision, [...neededCapabilities]);
+    await assertConfiguration(client, approvedRevisions, [...neededCapabilities]);
     let referenceArtifactId: string | undefined;
     if (current.referenceImageId) {
       const reference = current.sources?.find((source) => source.id === current.referenceImageId);
@@ -548,18 +559,18 @@ export function useProductionController() {
       } else {
         const kind = scene.visualKind === 'video' ? 'video' : 'image';
         setProgress('场景 ' + (index + 1) + ' · 生成' + (kind === 'video' ? '视频' : '配图'));
-        await generateSceneMedia({ client: client, projectId: current.id, scene, kind, referenceArtifactId, voiceId: current.voiceId, existing: projectRef.current.assets[index], approvedRevision, stopped: () => stopRequested.current, onJob: (id) => { currentJob.current = id; }, onStatus: (status) => { if (status === 'canceled') setProgress('Nimi 已确认取消'); }, onChange: async (change) => { if (change.imageJobId || change.videoJobId) recordActivity('场景 ' + (index + 1) + ' · 画面任务已登记', change.imageJobId || change.videoJobId); await saveProject(updateAssets(index, change)); } });
+        await generateSceneMedia({ client: client, projectId: current.id, scene, kind, referenceArtifactId, voiceId: current.voiceId, existing: projectRef.current.assets[index], approvedRevision: approvedRevisions[kind], stopped: () => stopRequested.current, onJob: (id) => { currentJob.current = id; }, onStatus: (status) => { if (status === 'canceled') setProgress('Nimi 已确认取消'); }, onChange: async (change) => { if (change.imageJobId || change.videoJobId) recordActivity('场景 ' + (index + 1) + ' · 画面任务已登记', change.imageJobId || change.videoJobId); await saveProject(updateAssets(index, change)); } });
       }
       if (current.narrationEnabled !== false && scene.narration.trim()) {
         setProgress('场景 ' + (index + 1) + ' · 生成旁白');
-        await generateSceneMedia({ client: client, projectId: current.id, scene, kind: 'narration', voiceId: current.voiceId, existing: projectRef.current.assets[index], approvedRevision: displayedConfig.revision, stopped: () => stopRequested.current, onJob: (id) => { currentJob.current = id; }, onStatus: () => undefined, onChange: async (change) => { await saveProject(updateAssets(index, change)); } });
+        await generateSceneMedia({ client: client, projectId: current.id, scene, kind: 'narration', voiceId: current.voiceId, existing: projectRef.current.assets[index], approvedRevision: approvedRevisions.narration, stopped: () => stopRequested.current, onJob: (id) => { currentJob.current = id; }, onStatus: () => undefined, onChange: async (change) => { await saveProject(updateAssets(index, change)); } });
       }
     }
     if (sourceMusic) {
       await saveProject(updateProject({ musicState: { source: sourceMusic } }));
     } else if (musicPrompt) {
       setProgress('生成配乐');
-      await generateSceneMedia({ client: client, projectId: current.id, scene: { title: '配乐', narration: '', imagePrompt: musicPrompt, durationSeconds: current.duration }, kind: 'music', musicLyrics: current.musicLyrics, voiceId: '', existing: projectRef.current.musicState || {}, approvedRevision, stopped: () => stopRequested.current, onJob: (id) => { currentJob.current = id; }, onStatus: () => undefined, onChange: async (change) => { await saveProject(updateProject({ musicState: { ...projectRef.current.musicState, ...change } })); } });
+      await generateSceneMedia({ client: client, projectId: current.id, scene: { title: '配乐', narration: '', imagePrompt: musicPrompt, durationSeconds: current.duration }, kind: 'music', musicLyrics: current.musicLyrics, voiceId: '', existing: projectRef.current.musicState || {}, approvedRevision: approvedRevisions.music, stopped: () => stopRequested.current, onJob: (id) => { currentJob.current = id; }, onStatus: () => undefined, onChange: async (change) => { await saveProject(updateProject({ musicState: { ...projectRef.current.musicState, ...change } })); } });
     }
     await workflowCheckpoint('assets', { asset_manifest: assetManifest(projectRef.current) }, 'awaiting_human');
   };
@@ -591,7 +602,7 @@ export function useProductionController() {
     setBusy('assets'); setError(null); stopRequested.current = false; setProgress('准备并转写 ' + source.name);
     try {
       if (!displayedConfig) throw new Error('请先选择转写模型。');
-      await transcribeSource({ media, client, source, options, restart, approvedRevision: displayedConfig.revision,
+      await transcribeSource({ media, client, source, options, restart, approvedRevision: displayedConfig.slotRevisions.transcribe,
         stopped: () => stopRequested.current, onJob: (id) => { currentJob.current = id; }, onPreparation: (id) => { currentRender.current = id; }, onStatus: (status) => setProgress('转写 ' + source.name + ' · ' + status),
         onChange: async (transcription) => {
           const previous = projectRef.current.sources?.find((item) => item.id === sourceId);
@@ -703,9 +714,9 @@ export function useProductionController() {
     [nextAssets[index], nextAssets[index + delta]] = [nextAssets[index + delta], nextAssets[index]];
     arrangeScenes(scenes, nextAssets, '调整场景顺序');
   };
-  return { project, library, loaded, pendingRender: project.pendingRender, locked: !!busy || !!project.pendingRender, recoverRender, abandonRender, saveStatus, saveError, voices, voiceReady, voiceError, displayedConfig,
+  return { project, library, loaded, connected, refreshVoices, editingLocked: !!busy || !!project.pendingRender, pendingRender: project.pendingRender, locked: !connected || !!busy || !!project.pendingRender, recoverRender, abandonRender, saveStatus, saveError, voices, voiceReady, voiceError, displayedConfig,
     busy, progress, error: error || loadError, video, videoUrl, completeAssets, needsConfirmation, modelSummary,
-    updateProject, openProject, chooseVoice, configurationCommitted, prepare, generateAssets, render, stop,
+    updateProject, openProject, chooseVoice, prepare, generateAssets, render, stop,
     editScene, regenerate, addScene, removeScene, moveScene, pipelines, pipeline, pipelineError, refreshPipeline, originalWorkflow, workingStage, runOriginalStage, approveOriginalStage, reviseOriginalArtifact, importSource,
     transcribeSourceFile, editTranscription, keepSavedTranscription, createNarrationSubtitles, exportSubtitleDraft, applySubtitles };
 }

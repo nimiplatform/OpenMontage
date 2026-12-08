@@ -1,35 +1,146 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { NimiAIConfigSnapshot } from '@nimiplatform/sdk/ai';
-import { ModelConfigAIConfigSurface, type ModelConfigOverwrite } from '@nimiplatform/kit/features/model-config';
-import { OverlayShell } from '@nimiplatform/kit/ui';
+import { useEffect, useRef } from 'react';
+import { getNimiShell } from '@nimiplatform/app-shell';
+import { X } from 'lucide-react';
 import { useMontagePlatform } from './platform.js';
-import { appId } from '../shell/auth/app-identity.js';
 
-export function AIConfigPanel({ open, onClose, onCommitted }: { open: boolean; onClose: () => void; onCommitted: () => void }) {
-  const { client } = useMontagePlatform();
-  const [snapshot, setSnapshot] = useState<NimiAIConfigSnapshot>();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const refresh = useCallback(async () => {
-    setLoading(true); setError(null);
-    try { setSnapshot(await client.aiConfig.get()); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
-    finally { setLoading(false); }
-  }, [client]);
-  useEffect(() => { if (open) void refresh(); }, [open, refresh]);
-  const overwrite = useCallback<ModelConfigOverwrite>(async (input) => {
-    const result = await client.aiConfig.overwrite(input);
-    await refresh();
-    if (result.outcome === 'committed') onCommitted();
-    return result;
-  }, [client, refresh, onCommitted]);
-  return <OverlayShell open={open} onClose={onClose} kind="dialog" size="lg" title="AI 设置">
-    <ModelConfigAIConfigSurface context={{ owner: 'app-ai-config', appId }}
-      capabilityContracts={['text.generate', 'image.generate', 'audio.synthesize', 'audio.transcribe', 'video.generate', 'music.generate']}
-      capabilities={snapshot ? snapshot.config?.capabilities ?? null : undefined}
-      revision={snapshot?.revision} effectiveSelections={snapshot?.effectiveSelections}
-      listOptions={(query) => client.aiConfig.listOptions(query)}
-      loading={loading} loadError={error} onRetry={() => void refresh()} onOverwrite={overwrite}
-      language="zh-CN" copy={{ title: '制作所用的 AI', emptySummary: '选择文字、图像与配音能力后保存。', configuredSummary: '此配置由 Nimi 管理，生成时使用已保存的选择。' }} />
-  </OverlayShell>;
+export function AIConfigPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { connected } = useMontagePlatform();
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      dialog.showModal();
+    } else if (!open && dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  const openSlot = (slotId: string) => {
+    getNimiShell()?.openModelDrawer(slotId);
+  };
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="om-ai-dialog"
+      aria-label="AI 设置"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="om-ai-dialog-head">
+        <h2>AI 设置 · 模型槽位</h2>
+        <button type="button" className="bl-button" aria-label="关闭 AI 设置" onClick={onClose}>
+          <X size={16} />
+          关闭
+        </button>
+      </div>
+      <div className="om-ai-dialog-body">
+        {!connected ? (
+          <p role="status" className="om-ai-dialog-lead">
+            连接电脑后可以继续设置模型。
+          </p>
+        ) : (
+          <>
+            <p className="om-ai-dialog-lead">
+              选择剧本、配图、旁白、转写、视频和配乐所使用的 Nimi 模型槽位。点击任意槽位将打开 Nimi 模型抽屉。
+            </p>
+            <div className="om-ai-slot-grid">
+              <div className="om-ai-slot-card">
+                <div className="om-ai-slot-card-head">
+                  <strong>剧本与分镜规划</strong>
+                  <code>text.generate</code>
+                </div>
+                <p>编写并修订剧本、分镜方案和制作阶段产物。</p>
+                <div className="om-ai-slot-card-actions">
+                  <nimi-model-pill slot-id="main" />
+                  <button type="button" className="bl-button" onClick={() => openSlot('main')}>
+                    配置槽位
+                  </button>
+                </div>
+              </div>
+
+              <div className="om-ai-slot-card">
+                <div className="om-ai-slot-card-head">
+                  <strong>分镜配图</strong>
+                  <code>image.generate</code>
+                </div>
+                <p>为每个分镜生成配图素材。</p>
+                <div className="om-ai-slot-card-actions">
+                  <nimi-model-pill slot-id="image" />
+                  <button type="button" className="bl-button" onClick={() => openSlot('image')}>
+                    配置槽位
+                  </button>
+                </div>
+              </div>
+
+              <div className="om-ai-slot-card">
+                <div className="om-ai-slot-card-head">
+                  <strong>场景旁白</strong>
+                  <code>audio.synthesize</code>
+                </div>
+                <p>为每个场景合成旁白配音。</p>
+                <div className="om-ai-slot-card-actions">
+                  <nimi-model-pill slot-id="narration" />
+                  <button type="button" className="bl-button" onClick={() => openSlot('narration')}>
+                    配置槽位
+                  </button>
+                </div>
+              </div>
+
+              <div className="om-ai-slot-card">
+                <div className="om-ai-slot-card-head">
+                  <strong>源素材转写</strong>
+                  <code>audio.transcribe</code>
+                </div>
+                <p>将导入的视频与音频转写为文字供方案规划使用。</p>
+                <div className="om-ai-slot-card-actions">
+                  <nimi-model-pill slot-id="transcribe" />
+                  <button type="button" className="bl-button" onClick={() => openSlot('transcribe')}>
+                    配置槽位
+                  </button>
+                </div>
+              </div>
+
+              <div className="om-ai-slot-card">
+                <div className="om-ai-slot-card-head">
+                  <strong>场景视频生成</strong>
+                  <code>video.generate</code>
+                </div>
+                <p>按分镜描述或首帧参考图生成视频片段。</p>
+                <div className="om-ai-slot-card-actions">
+                  <nimi-model-pill slot-id="video" />
+                  <button type="button" className="bl-button" onClick={() => openSlot('video')}>
+                    配置槽位
+                  </button>
+                </div>
+              </div>
+
+              <div className="om-ai-slot-card">
+                <div className="om-ai-slot-card-head">
+                  <strong>配乐生成</strong>
+                  <code>music.generate</code>
+                </div>
+                <p>为短片生成背景配乐。</p>
+                <div className="om-ai-slot-card-actions">
+                  <nimi-model-pill slot-id="music" />
+                  <button type="button" className="bl-button" onClick={() => openSlot('music')}>
+                    配置槽位
+                  </button>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </dialog>
+  );
 }
