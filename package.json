@@ -6,16 +6,6 @@
   "type": "module",
   "main": "dist-electron/main.js",
   "packageManager": "pnpm@10.34.7",
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "electron",
-      "esbuild",
-      "protobufjs"
-    ],
-    "patchedDependencies": {
-      "@electron/osx-sign@2.7.0": "patches/@electron__osx-sign@2.7.0.patch"
-    }
-  },
   "scripts": {
     "predev": "node --input-type=module -e \"import { prepareFFmpeg } from './scripts/prepare-media-runtime.mjs'; await prepareFFmpeg(process.cwd());\"",
     "dev": "nimi-app dev --shell electron",
@@ -33,7 +23,6 @@
     "build": "tsc --noEmit && vite build",
     "build:electron": "tsc -p tsconfig.electron.json && node scripts/bundle-electron-preload.mjs",
     "build:electron:production": "node scripts/clean-electron-production.mjs && pnpm run build && pnpm run build:electron && node scripts/package-electron-production.mjs",
-    "build:tauri:production": "tauri build",
     "postinstall": "install-electron --no",
     "validate": "node scripts/validate.mjs",
     "dev:web": "nimi-app dev --platform web",
@@ -54,13 +43,13 @@
     "@capacitor/core": "8.6.0",
     "@capacitor/app": "8.1.2",
     "@capacitor/browser": "8.0.5",
-    "@nimiplatform/sdk": "^0.24.0-rc.11",
-    "@nimiplatform/kit": "^0.24.0-rc.18"
+    "@nimiplatform/app-shell": "^0.24.0-rc.32",
+    "@nimiplatform/sdk": "^0.24.0-rc.20",
+    "@nimiplatform/kit": "^0.24.0-rc.32"
   },
   "devDependencies": {
     "@electron/packager": "^20.3.0",
     "@tailwindcss/vite": "^4.3.3",
-    "@tauri-apps/cli": "^2.11.4",
     "@types/node": "^24.13.3",
     "@types/react": "^19.2.18",
     "@types/react-dom": "^19.2.5",
@@ -72,8 +61,8 @@
     "vite": "^8.3.8",
     "yaml": "^2.9.0",
     "@capacitor/cli": "8.6.0",
-    "@nimiplatform/app-tools": "^0.16.0-rc.15",
-    "@nimiplatform/nimi-coding": "0.7.0"
+    "@nimiplatform/app-tools": "^0.16.0-rc.37",
+    "@nimiplatform/nimi-coding": "0.7.1"
   },
   "author": "OpenMontage contributors"
 }
