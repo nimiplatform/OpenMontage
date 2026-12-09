@@ -3,7 +3,7 @@ import { getNimiShell } from '@nimiplatform/app-shell';
 import type { MediaRenderResult, MediaSceneInput, PipelineCheckpoint, PipelineDefinition, ProductionStage } from '../../src-electron/media-contract.js';
 import { useMontagePlatform } from './platform.js';
 import { renderInputKey, MediaOperationStateError } from './render-recovery.js';
-import { assertConfiguration, ConfigurationChangedError, generateSceneMedia, measureMediaDuration, parseSlotRevisions, readAllSlotConfigs, type GeneratedMedia, type OpenMontageAIConfig, type SceneGeneration, type SourceMedia, type SourceTranscription } from './generation.js';
+import { assertConfiguration, ConfigurationChangedError, createSlotConfigRefresh, generateSceneMedia, measureMediaDuration, parseSlotRevisions, readAllSlotConfigs, type GeneratedMedia, type OpenMontageAIConfig, type SceneGeneration, type SourceMedia, type SourceTranscription } from './generation.js';
 import { transcribeSource } from './transcription.js';
 import { narrationCues, validateCues, type SubtitleTrack } from './subtitles.js';
 import { parseStoryboard, storyboardMessages, type StoryScene } from './storyboard.js';
@@ -84,7 +84,7 @@ export function useProductionController() {
     } catch (cause) { setSaveStatus('保存失败'); setSaveError(errorMessage(cause)); throw cause; }
   }, [repository]);
 
-  const refreshVoices = useCallback(async () => {
+  const refreshVoices = useMemo(() => createSlotConfigRefresh(async () => {
     setVoicesLoaded(false); setVoices([]); setVoiceError(''); setDisplayedConfig(null);
     try {
       const snapshot = await readAllSlotConfigs(client);
@@ -93,7 +93,7 @@ export function useProductionController() {
       if (result.kind !== 'preset-voices') throw new Error('音色列表格式不正确。');
       setVoices(result.options); setVoicesLoaded(true);
     } catch (cause) { setVoiceError(errorMessage(cause)); }
-  }, [client]);
+  }), [client]);
 
   const refreshPipeline = useCallback(async () => {
     setPipelineError('');

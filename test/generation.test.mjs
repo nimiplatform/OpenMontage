@@ -19,12 +19,37 @@ await build({
 const {
   assertConfiguration,
   ConfigurationChangedError,
+  createSlotConfigRefresh,
   generateSceneMedia,
   OPENMONTAGE_AI_SLOTS,
   parseSlotRevisions,
   readAllSlotConfigs,
 } = await import(pathToFileURL(path.join(testRoot, 'generation.mjs')));
 const { transcribeSource } = await import(pathToFileURL(path.join(testRoot, 'transcription.mjs')));
+
+test('overlapping slot notifications share a read and pick up the latest configuration', async () => {
+  const firstRead = Promise.withResolvers();
+  let revision = 0;
+  const reads = [];
+  const refresh = createSlotConfigRefresh(async () => {
+    reads.push(revision);
+    if (reads.length === 1) await firstRead.promise;
+  });
+
+  const initial = refresh();
+  const changes = OPENMONTAGE_AI_SLOTS.map(() => {
+    revision++;
+    return refresh();
+  });
+  assert.deepEqual(reads, [0]);
+  firstRead.resolve();
+  await Promise.all([initial, ...changes]);
+  assert.deepEqual(reads, [0, revision]);
+
+  revision++;
+  await refresh();
+  assert.deepEqual(reads, [0, revision - 1, revision]);
+});
 
 test('image generation queries the image slot and leaves source geometry to Nimi configuration', async () => {
   let submitted;

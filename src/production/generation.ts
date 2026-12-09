@@ -41,6 +41,29 @@ export function parseSlotRevisions(value: unknown): Readonly<Record<OpenMontageS
   }
 }
 
+// The shell announces slots individually. A change during a group read needs one fresh read.
+export function createSlotConfigRefresh(read: () => Promise<void>): () => Promise<void> {
+  let active: Promise<void> | undefined;
+  let requested = false;
+
+  async function run() {
+    try {
+      do {
+        requested = false;
+        await read();
+      } while (requested);
+    } finally {
+      active = undefined;
+    }
+  }
+
+  return () => {
+    requested = true;
+    if (!active) active = run();
+    return active;
+  };
+}
+
 export async function readAllSlotConfigs(client: NimiAppRuntimeClient): Promise<OpenMontageAIConfig> {
   const entries = await Promise.all(
     OPENMONTAGE_AI_SLOTS.map(async (slotId) => [slotId, await client.aiConfig.get({ slotId })] as const),
