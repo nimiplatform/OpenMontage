@@ -7,6 +7,7 @@ export async function transcribeSource(input: {
   client: NimiAppRuntimeClient; source: SourceMedia; approvedRevision: string;
   options: Pick<SourceTranscription, 'startSeconds' | 'endSeconds' | 'language' | 'timestamps'>;
   restart?: boolean;
+  signal: AbortSignal;
   stopped: () => boolean; onJob: (id: string | null) => void; onPreparation: (id: string | null) => void;
   onChange: (state: SourceTranscription) => Promise<void>; onStatus: (status: string) => void;
 }): Promise<void> {
@@ -26,16 +27,20 @@ export async function transcribeSource(input: {
     try { audio = await input.media.prepareAudio({ operationId, bytes: source.bytes, mimeType: source.mimeType, startSeconds: options.startSeconds, endSeconds: options.endSeconds }); }
     finally { input.onPreparation(null); }
     if (input.stopped()) throw new Error('已停止转写。');
-    state = { ...options, pendingSubmission: true }; await input.onChange(state);
+    await assertConfiguration(client, { transcribe: input.approvedRevision }, 'audio.transcribe');
+    const uploaded = await client.ai.artifacts.uploadStream({
+      signal: input.signal,
+      body: new Uint8Array(audio.bytes),
+      mimeType: audio.mimeType,
+    });
+    input.signal.throwIfAborted();
+    state = { ...options, pendingSubmission: true };
+    await input.onChange(state);
+    if (input.signal.aborted) {
+      await input.onChange({ ...state, pendingSubmission: false });
+      input.signal.throwIfAborted();
+    }
     try {
-      await assertConfiguration(client, { transcribe: input.approvedRevision }, 'audio.transcribe');
-      if (input.stopped()) throw new Error('已停止转写。');
-    } catch (cause) { await input.onChange({ ...state, pendingSubmission: false }); throw cause; }
-    try {
-      const uploaded = await client.ai.artifacts.upload({
-        bytes: new Uint8Array(audio.bytes),
-        mimeType: audio.mimeType,
-      });
       job = (
         await client.ai.scenarioJobs.submit(
           {

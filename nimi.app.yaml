@@ -189,7 +189,6 @@ metadata:
             showcase_id: captions
       zh:
         tagline: 把一段材料做成有画面、有旁白的短片。
-        introduction_file: NIMI_APP.zh.md
         highlights:
           - id: write
             title: 先审剧本和分镜

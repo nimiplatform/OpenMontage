@@ -60,6 +60,7 @@ export function useProductionController() {
   const [video, setVideo] = useState<MediaRenderResult>();
   const videoUrl = useMediaUrl(video);
   const stopRequested = useRef(false);
+  const uploadController = useRef<AbortController | null>(null);
   const currentJob = useRef<string | null>(null);
   const currentRender = useRef<string | null>(null);
   const textCancel = useRef<(() => Promise<void>) | null>(null);
@@ -163,6 +164,7 @@ export function useProductionController() {
   };
 
   useEffect(() => () => {
+    uploadController.current?.abort();
     stopRequested.current = true;
     void textCancel.current?.();
     if (currentJob.current) void client.ai.scenarioJobs.cancel(currentJob.current, 'OpenMontage window closed').catch(() => undefined);
@@ -325,6 +327,7 @@ export function useProductionController() {
   };
 
   const stop = async () => {
+    uploadController.current?.abort();
     stopRequested.current = true; setProgress('正在请求停止；等待当前任务的实际结果');
     try {
       await textCancel.current?.();
@@ -517,6 +520,9 @@ export function useProductionController() {
   };
 
   const generateWorkflowAssets = async () => {
+    if (stopRequested.current) throw new Error('已停止继续生成。');
+    const controller = new AbortController();
+    uploadController.current = controller;
     const current = projectRef.current;
     if (!current.storyboard || !displayedConfig) throw new Error('请先完成分镜与 AI 配置。');
     const approvedRevisions = parseSlotRevisions(current.checkpoints.scene_plan?.metadata?.ai_config_revision);
@@ -542,7 +548,7 @@ export function useProductionController() {
       if (!reference || !['image/png', 'image/jpeg', 'image/webp'].includes(reference.mimeType)) throw new Error('首帧参考图不存在，请重新选择。');
       referenceArtifactId = reference.referenceArtifactId;
       if (!referenceArtifactId) {
-        const uploaded = await client.ai.artifacts.upload({ bytes: reference.bytes, mimeType: reference.mimeType as 'image/png' | 'image/jpeg' | 'image/webp' });
+        const uploaded = await client.ai.artifacts.uploadStream({ body: reference.bytes, signal: controller.signal, mimeType: reference.mimeType as 'image/png' | 'image/jpeg' | 'image/webp' });
         referenceArtifactId = uploaded.artifactId;
         await saveProject(updateProject({ sources: current.sources!.map((source) => source.id === reference.id ? { ...source, referenceArtifactId } : source) }));
       }
@@ -602,7 +608,9 @@ export function useProductionController() {
     setBusy('assets'); setError(null); stopRequested.current = false; setProgress('准备并转写 ' + source.name);
     try {
       if (!displayedConfig) throw new Error('请先选择转写模型。');
-      await transcribeSource({ media, client, source, options, restart, approvedRevision: displayedConfig.slotRevisions.transcribe,
+      const controller = new AbortController();
+      uploadController.current = controller;
+      await transcribeSource({ media, client, source, options, restart, signal: controller.signal, approvedRevision: displayedConfig.slotRevisions.transcribe,
         stopped: () => stopRequested.current, onJob: (id) => { currentJob.current = id; }, onPreparation: (id) => { currentRender.current = id; }, onStatus: (status) => setProgress('转写 ' + source.name + ' · ' + status),
         onChange: async (transcription) => {
           const previous = projectRef.current.sources?.find((item) => item.id === sourceId);

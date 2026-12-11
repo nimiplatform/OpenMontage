@@ -212,7 +212,7 @@ test('readAllSlotConfigs, assertConfiguration, and transcribeSource query per-sl
       },
     },
     ai: {
-      artifacts: { upload: async () => ({ artifactId: 'audio-art-1' }) },
+      artifacts: { uploadStream: async ({ body, signal }) => { assert.deepEqual(body, new Uint8Array([1, 2, 3])); signal.throwIfAborted(); return { artifactId: 'audio-art-1' }; } },
       scenarioJobs: {
         submit: async (_spec, options) => {
           assert.deepEqual(options?.selection, { slotId: 'transcribe' });
@@ -247,6 +247,7 @@ test('readAllSlotConfigs, assertConfiguration, and transcribeSource query per-sl
   queriedSlots.length = 0;
   const savedStates = [];
   await transcribeSource({
+    signal: new AbortController().signal,
     media: { prepareAudio: async () => ({ bytes: new Uint8Array([1, 2, 3]), mimeType: 'audio/wav', durationSeconds: 1, sourceOffsetSeconds: 0 }) },
     client,
     source: { id: 'src-1', name: 'clip.wav', relativePath: 'sources/clip.wav', mimeType: 'audio/wav', bytes: new Uint8Array([1, 2, 3]) },

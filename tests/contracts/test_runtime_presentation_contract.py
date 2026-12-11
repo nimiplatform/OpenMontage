@@ -47,12 +47,12 @@ _CONVERSATION_TOKENS = [
 
 
 def _planning_stages(manifest: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return every 'proposal' or 'idea' stage (a pipeline may have one or both)."""
-    out: list[dict[str, Any]] = []
-    for stage in manifest.get("stages", []):
-        if stage.get("name") in {"proposal", "idea"}:
-            out.append(stage)
-    return out
+    """Find the upstream proposal/idea stages or an App's opening scene plan."""
+    stages = manifest.get("stages", [])
+    planning = [stage for stage in stages if stage.get("name") in {"proposal", "idea"}]
+    if not planning and stages and stages[0].get("name") == "scene_plan":
+        return [stages[0]]
+    return planning
 
 
 def _load_manifest(path: Path) -> dict[str, Any]:
@@ -90,7 +90,7 @@ def test_planning_skill_mentions_runtime_contract(manifest_path: Path):
     manifest = _load_manifest(manifest_path)
     planning = _planning_stages(manifest)
     assert planning, (
-        f"Pipeline {manifest_path.stem} has no 'proposal' or 'idea' stage. "
+        f"Pipeline {manifest_path.stem} has no proposal, idea, or opening scene plan. "
         f"Add one, or add this pipeline to _EXCLUDED_PIPELINES with a reason."
     )
 
