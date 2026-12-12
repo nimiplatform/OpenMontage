@@ -99,7 +99,11 @@ test('queued saves preserve accepted stage order and stop the caller on a failed
 test('the library identifies a camera draft without loading a recording, and opening it reads each asset once', async () => {
   const project = newProductionProject('talking-head');
   project.material = 'Camera diary\nRetain the original sound';
-  const source = { id: 'camera', relativePath: 'projects/demo/clip.mp4', mimeType: 'video/mp4' };
+  const source = {
+    id: 'camera', relativePath: 'projects/demo/clip.mp4', mimeType: 'video/mp4', durationSeconds: 30,
+    transcriptionDraft: { startSeconds: 1, endSeconds: 4, language: 'en' },
+    transcription: { startSeconds: 0, endSeconds: 20, language: 'en', timestamps: true, text: 'Original' },
+  };
   project.sources = [source];
   project.storyboard = { title: '', scenes: [{}, {}] };
   project.assets = [{ source }, { source }];
@@ -122,6 +126,9 @@ test('the library identifies a camera draft without loading a recording, and ope
   assert.deepEqual(reads, ['production/library.json']);
   const opened = await store.load(project.id);
   assert.deepEqual(reads, ['production/library.json', 'production/projects/' + project.id + '.json', source.relativePath]);
+  assert.deepEqual(opened.sources[0].transcriptionDraft, source.transcriptionDraft);
+  assert.deepEqual(opened.sources[0].transcription, source.transcription);
+  assert.equal(opened.sources[0].transcriptionRequest, undefined);
   assert.equal(opened.sources[0].bytes, opened.assets[0].source.bytes);
   assert.equal(opened.sources[0].bytes, opened.assets[1].source.bytes);
   assert.deepEqual(Array.from(opened.sources[0].bytes), [4, 5, 6]);

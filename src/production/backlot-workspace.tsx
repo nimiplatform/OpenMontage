@@ -261,7 +261,20 @@ function Approval({ c }: { c: Controller }) {
   ) ?? -1;
   if (incomplete >= 0) return <p role="status" className="bl-approval-note">请在分镜与素材中补全场景 {incomplete + 1} 的标题、旁白和画面描述。</p>;
   if (!pending) return <p className="bl-approval-note"><Check size={16} />素材已齐备，请试听并审阅后前往成片区域确认合成。</p>;
-  return <div className="bl-approval"><div><h3>{c.needsConfirmation ? '确认分镜与素材' : '继续制作'}</h3><p>{c.modelSummary}</p><p className="bl-muted">{c.requiresGeneration ? '只生成缺少的素材。费用由所选服务收取，当前没有报价。' : '已有素材将直接用于合成。'}</p>{!c.voiceReady && <p className="bl-error">请在材料页检查旁白音色。</p>}</div><button className="bl-primary" disabled={!c.loaded || c.locked || (c.requiresGeneration && !c.displayedConfig) || !c.voiceReady} onClick={() => void c.generateAssets()}>{!c.requiresGeneration ? '确认现有素材' : c.needsConfirmation ? '确认方案并生成素材' : '继续或重试素材'}<ArrowRight size={16} /></button></div>;
+  return <div className="bl-approval">
+    <div>
+      <h3>{c.needsConfirmation ? '确认分镜与素材' : '继续制作'}</h3>
+      <p>{c.modelSummary}</p>
+      {!c.mediaModelsReady ? <p role="status">请点侧边的 Nimi 按钮，为缺少的素材选择可用模型。</p>
+        : !c.voiceReady ? <p className="bl-error">请在材料页检查旁白音色。</p>
+        : <p className="bl-muted">{c.requiresGeneration ? '只生成缺少的素材。费用由所选服务收取，当前没有报价。' : '已有素材将直接用于合成。'}</p>}
+    </div>
+    <button className="bl-primary" disabled={!c.loaded || c.locked || !c.mediaModelsReady || !c.voiceReady}
+      onClick={() => void c.generateAssets()}>
+      {!c.requiresGeneration ? '确认现有素材' : c.needsConfirmation ? '确认方案并生成素材' : '继续或重试素材'}
+      <ArrowRight size={16} />
+    </button>
+  </div>;
 }
 
 function PipelineChooser({ c, onChoose }: { c: Controller; onChoose: (id: string) => void }) {
@@ -343,6 +356,7 @@ function OriginalPipelineBoard({ c, view, stageView, onSelectStage, onDownload, 
   const selected = viewedPipelineStage(c, view, stageView);
   const stage = c.pipeline?.stages.find((item) => item.name === selected);
   const saved = stage ? c.project.checkpoints[stage.name] : undefined;
+  const confirmedModels = c.project.decisions?.at(-1)?.models;
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<string, Record<string, unknown>>>({});
   const reviewItems = ['画面已检查', '声音符合方案', '内容符合制作意图'];
@@ -376,7 +390,10 @@ function OriginalPipelineBoard({ c, view, stageView, onSelectStage, onDownload, 
       {!saved && <div className="bl-empty"><Clapperboard size={36} /><h3>准备{stageNames[stage.name] || stage.name}</h3><p>{ready ? '使用已确认的内容继续制作。' : '请先完成前面的阶段。'}</p></div>}
       <div className="bl-approval"><div><h3>{editing ? '保存这次修订' : awaiting ? stage.name === 'compose' ? '检查成片后再交付' : '确认当前阶段' : saved?.status === 'completed' ? '这一阶段已完成' : '执行当前阶段'}</h3>{c.talkingHead
         ? <p className="bl-muted">{stage.name === 'edit' ? '确认后，会用校对稿按当前裁切和播放速度重新编排字幕。' : c.modelSummary}</p>
-        : <><p>{c.modelSummary}</p><p className="bl-muted">调用云端服务可能收费，当前没有报价。</p></>}{stage.name === 'compose' && awaiting && reviewItems.map((label, index) => <label className="bl-check" key={label}><input type="checkbox" checked={!!reviewed[index]} onChange={event => {
+        : <>
+          {confirmedModels && confirmedModels !== c.modelSummary && <p>当前选择：{c.modelSummary}</p>}
+          <p className="bl-muted">调用云端服务可能收费，当前没有报价。</p>
+        </>}{stage.name === 'compose' && awaiting && reviewItems.map((label, index) => <label className="bl-check" key={label}><input type="checkbox" checked={!!reviewed[index]} onChange={event => {
           const checked = event.currentTarget.checked;
           setReviewed(current => reviewItems.map((_, i) => i === index ? checked : !!current[i]));
         }} />{label}</label>)}</div><div className="bl-actions">

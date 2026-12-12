@@ -83,6 +83,9 @@ export function useProductionController() {
   const currentRender = useRef<string | null>(null);
   const textCancel = useRef<(() => Promise<void>) | null>(null);
   const completeAssets = assets.length > 0 && assets.length === storyboard?.scenes.length && assets.every((scene, index) => (scene.source || (storyboard?.scenes[index]?.visualKind === 'video' ? scene.video : scene.image)) && (project.narrationEnabled === false || !storyboard?.scenes[index]?.narration.trim() || scene.narration));
+  const mediaModelsReady = required.every(capability =>
+    displayedConfig?.effectiveSelections.some(item => item.capabilityContract === capability && item.state === 'ready'),
+  );
   const voiceReady = !required.includes('audio.synthesize') ||
     (voicesLoaded && !voiceError && (voices.length === 0 || voices.some(voice => voice.voiceId === project.voiceId)));
 
@@ -109,6 +112,7 @@ export function useProductionController() {
     try {
       const snapshot = await readAllSlotConfigs(client);
       setDisplayedConfig(snapshot);
+      if (!snapshot.effectiveSelections.some(item => item.capabilityContract === 'audio.synthesize' && item.state === 'ready')) return;
       const result = await client.aiConfig.listOptions({ kind: 'preset-voices', slotId: 'narration' });
       if (result.kind !== 'preset-voices') throw new Error('音色列表格式不正确。');
       setVoices(result.options); setVoicesLoaded(true);
@@ -438,7 +442,8 @@ export function useProductionController() {
     const resource = selection?.resource;
     const model = resource?.oneofKind === 'cloud' ? resource.cloud.target.label :
       resource?.oneofKind === 'local' ? resource.local.label :
-      resource?.oneofKind === 'external' ? resource.external.target.displayName : '未选择';
+      resource?.oneofKind === 'external' ? resource.external.target.displayName : null;
+    if (!model) return label + '：未选择';
     return label + '：' + model + (selection?.state === 'ready' ? '' : '（未就绪）');
   }).join(' · ');
 
@@ -771,8 +776,8 @@ export function useProductionController() {
           }
           await saveProject(updateProject({
             sources: projectRef.current.sources!.map(item => item.id !== sourceId ? item :
-              transcription.text !== undefined ? { ...item, transcription, transcriptionRequest: undefined } :
-                { ...item, transcriptionRequest: transcription }),
+              transcription.text !== undefined ? { ...item, transcription, transcriptionDraft: undefined, transcriptionRequest: undefined } :
+                { ...item, transcriptionDraft: undefined, transcriptionRequest: transcription }),
           }));
         },
       });
@@ -800,7 +805,7 @@ export function useProductionController() {
         if (!['completed', 'failed', 'canceled', 'timeout'].includes(job.status)) throw new Error('当前转写任务尚未结束，请先停止或继续原任务。');
       }
       recordActivity('保留已保存的转写', source.name);
-      await saveProject(updateProject({ sources: projectRef.current.sources!.map((item) => item.id === sourceId ? { ...item, transcriptionRequest: undefined } : item) }));
+      await saveProject(updateProject({ sources: projectRef.current.sources!.map((item) => item.id === sourceId ? { ...item, transcriptionDraft: undefined, transcriptionRequest: undefined } : item) }));
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(null); }
   };
@@ -876,7 +881,7 @@ export function useProductionController() {
     [nextAssets[index], nextAssets[index + delta]] = [nextAssets[index + delta], nextAssets[index]];
     arrangeScenes(scenes, nextAssets, '调整场景顺序');
   };
-  return { project, library, loaded, connected, refreshVoices, editingLocked: !!busy || !!project.pendingRender, pendingRender: project.pendingRender, locked: !connected || !!busy || !!project.pendingRender, recoverRender, abandonRender, saveStatus, saveError, voices, voiceReady, voiceError, displayedConfig, requiresGeneration: required.length > 0,
+  return { project, library, loaded, connected, refreshVoices, editingLocked: !!busy || !!project.pendingRender, pendingRender: project.pendingRender, locked: !connected || !!busy || !!project.pendingRender, recoverRender, abandonRender, saveStatus, saveError, voices, voiceReady, voiceError, displayedConfig, mediaModelsReady, requiresGeneration: required.length > 0,
     busy, progress, error: error || loadError, video, videoUrl, completeAssets, needsConfirmation, modelSummary,
     updateProject, openProject, chooseVoice, splitScript, prepare, generateAssets, render, stop,
     editScene, regenerate, addScene, removeScene, moveScene, pipelines, pipeline, pipelineError, refreshPipeline, originalWorkflow, talkingHead, workingStage, runOriginalStage, approveOriginalStage, reviseOriginalArtifact, importSource,

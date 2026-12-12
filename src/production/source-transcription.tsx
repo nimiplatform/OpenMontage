@@ -1,7 +1,7 @@
 import { selectionProfile } from './generation.js';
 import { useState } from 'react';
 import {useMontagePlatform} from './platform.js';
-import type { SourceMedia } from './generation.js';
+import type { SourceMedia, TranscriptionDraft } from './generation.js';
 import type { useProductionController } from './use-production.js';
 
 export function SourceTranscriptionCard({ source, c }: { source: SourceMedia; c: ReturnType<typeof useProductionController> }) {
@@ -9,9 +9,15 @@ export function SourceTranscriptionCard({ source, c }: { source: SourceMedia; c:
   const [deliveryError,setDeliveryError]=useState('');
   const result = source.transcription; const request = source.transcriptionRequest;
   const saved = request || result;
-  const [start, setStart] = useState(saved?.startSeconds || 0);
-  const [end, setEnd] = useState(saved?.endSeconds || source.durationSeconds || 0);
-  const [language, setLanguage] = useState(saved?.language || '');
+  const { startSeconds: start, endSeconds: end, language } = source.transcriptionDraft ?? saved ?? {
+    startSeconds: 0, endSeconds: source.durationSeconds ?? 0, language: '',
+  };
+  function editRange(change: Partial<TranscriptionDraft>) {
+    const transcriptionDraft = { startSeconds: start, endSeconds: end, language, ...change };
+    c.updateProject({
+      sources: c.project.sources?.map(item => item.id === source.id ? { ...item, transcriptionDraft } : item),
+    });
+  }
   const timestamps = c.project.pipelineId === 'talking-head';
   const sameRange = saved && saved.timestamps === timestamps && start === saved.startSeconds && end === saved.endSeconds && language === saved.language;
   const canResume = Boolean(saved?.jobId && sameRange);
@@ -39,7 +45,14 @@ export function SourceTranscriptionCard({ source, c }: { source: SourceMedia; c:
   };
   return <section className="bl-source-transcript bl-artifact-item" aria-label={source.name + ' 转写'}>
     <h4>{source.name}</h4>{deliveryError&&<p role="alert" className="bl-error">{deliveryError}</p>}<p className="bl-muted">{source.durationSeconds?.toFixed(2)} 秒{model && ' · 新转写使用' + model}</p>
-    <div className="bl-fields"><label>开始（秒）<input type="number" min={0} step={0.01} value={start} disabled={c.locked} onChange={(e) => setStart(Number(e.target.value))} /></label><label>结束（秒）<input type="number" min={0} step={0.01} value={end} disabled={c.locked} onChange={(e) => setEnd(Number(e.target.value))} /></label><label>语言<input value={language} disabled={c.locked} placeholder="留空自动识别" onChange={(e) => setLanguage(e.target.value)} /></label></div>
+    <div className="bl-fields">
+      <label>开始（秒）<input type="number" min={0} step={0.01} value={start} disabled={c.locked}
+        onChange={(e) => editRange({ startSeconds: Number(e.target.value) })} /></label>
+      <label>结束（秒）<input type="number" min={0} step={0.01} value={end} disabled={c.locked}
+        onChange={(e) => editRange({ endSeconds: Number(e.target.value) })} /></label>
+      <label>语言<input value={language} disabled={c.locked} placeholder="留空自动识别"
+        onChange={(e) => editRange({ language: e.target.value })} /></label>
+    </div>
     <p className="bl-muted">{timestamps
       ? '使用带时间戳的转写。校对时可以逐句修改文字，视频保留原声。'
       : '转写完成后可以编辑和导出文字。请到字幕页添加段落并校对时间。'}</p>
