@@ -21,6 +21,8 @@ const {
   ConfigurationChangedError,
   createSlotConfigRefresh,
   generateSceneMedia,
+  musicRequest,
+  pendingMediaCapabilities,
   OPENMONTAGE_AI_SLOTS,
   parseSlotRevisions,
   readAllSlotConfigs,
@@ -60,13 +62,13 @@ test('image generation queries the image slot and leaves source geometry to Nimi
         get: async (query) => {
           queriedSlots.push(query);
           assert.deepEqual(query, { slotId: 'image' });
-          return { revision: 'approved', effectiveSelections: [{ capabilityContract: 'image.generate', state: 'ready' }] };
+          return { revision: '17', effectiveSelections: [{ capabilityContract: 'image.generate', state: 'ready' }] };
         },
       },
       ai: { scenarioJobs: { submit: async spec => { submitted = spec; throw new Error('Captured submission'); } } },
     },
     scene: { title: 'scene', narration: 'text', imagePrompt: 'Wide project diagram' }, kind: 'image',
-    voiceId: '', projectId: 'project', existing: {}, approvedRevision: 'approved',
+    voiceId: '', projectId: 'project', existing: {}, approvedRevision: '17',
     stopped: () => false, onChange: async () => {}, onJob: () => {}, onStatus: () => {},
   }), /Captured submission/);
   assert.deepEqual(queriedSlots, [{ slotId: 'image' }]);
@@ -88,7 +90,7 @@ test('narration queries the narration slot, accepts the selected model native au
         get: async (query) => {
           queriedSlots.push(query);
           assert.deepEqual(query, { slotId: 'narration' });
-          return { revision: 'approved', effectiveSelections: [{ capabilityContract: 'audio.synthesize', state: 'ready' }] };
+          return { revision: '17', effectiveSelections: [{ capabilityContract: 'audio.synthesize', state: 'ready' }] };
         },
       },
       ai: { scenarioJobs: { submit: async spec => {
@@ -107,7 +109,7 @@ test('narration queries the narration slot, accepts the selected model native au
       } },
     },
     scene: { title: 'scene', narration: 'A quiet rainy town.', imagePrompt: 'Rainy town' }, kind: 'narration',
-    voiceId: 'narrator', projectId: 'project', existing: {}, approvedRevision: 'approved',
+    voiceId: 'narrator', projectId: 'project', existing: {}, approvedRevision: '17',
     stopped: () => false, onChange: async change => { changes.push(change); }, onJob: () => {}, onStatus: () => {},
   });
   assert.deepEqual(queriedSlots, [{ slotId: 'narration' }]);
@@ -119,7 +121,7 @@ test('narration queries the narration slot, accepts the selected model native au
 });
 
 test('a configuration change during the durable pre-submit save prevents consumption', async () => {
-  let revision = 'approved';
+  let revision = '17';
   let submitted = false;
   const changes = [];
   await assert.rejects(generateSceneMedia({
@@ -132,9 +134,9 @@ test('a configuration change during the durable pre-submit save prevents consump
       },
       ai: { scenarioJobs: { submit: async () => { submitted = true; throw new Error('Must not submit'); } } },
     },
-    scene: { title: 'scene', narration: 'source text', imagePrompt: 'source picture' }, kind: 'image', voiceId: '', projectId: 'project', existing: {}, approvedRevision: 'approved',
+    scene: { title: 'scene', narration: 'source text', imagePrompt: 'source picture' }, kind: 'image', voiceId: '', projectId: 'project', existing: {}, approvedRevision: '17',
     stopped: () => false, onJob: () => {}, onStatus: () => {},
-    onChange: async (change) => { changes.push(change); if (change.pendingSubmission) revision = 'changed'; },
+    onChange: async (change) => { changes.push(change); if (change.pendingSubmission) revision = '18'; },
   }), ConfigurationChangedError);
   assert.equal(submitted, false);
   assert.deepEqual(changes, [{ pendingSubmission: 'image' }, { pendingSubmission: undefined }]);
@@ -144,7 +146,7 @@ test('an uncertain persisted submission cannot automatically be submitted again'
   let called = false;
   await assert.rejects(generateSceneMedia({
     client: { ai: { scenarioJobs: { submit: async () => { called = true; } } } },
-    scene: { title: 'scene', narration: 'text', imagePrompt: 'image' }, kind: 'narration', voiceId: '', projectId: 'project', existing: { pendingSubmission: 'narration' }, approvedRevision: 'approved',
+    scene: { title: 'scene', narration: 'text', imagePrompt: 'image' }, kind: 'narration', voiceId: '', projectId: 'project', existing: { pendingSubmission: 'narration' }, approvedRevision: '17',
     stopped: () => false, onChange: async () => {}, onJob: () => {}, onStatus: () => {},
   }), /结果不确定/);
   assert.equal(called, false);
@@ -160,7 +162,7 @@ test('video prompts query the video slot and explicit input rejection permits co
         get: async (query) => {
           queriedSlots.push(query);
           assert.deepEqual(query, { slotId: 'video' });
-          return { revision: 'approved', effectiveSelections: [{ capabilityContract: 'video.generate', state: 'ready' }] };
+          return { revision: '17', effectiveSelections: [{ capabilityContract: 'video.generate', state: 'ready' }] };
         },
       },
       ai: { scenarioJobs: { submit: async (spec, options) => {
@@ -168,11 +170,11 @@ test('video prompts query the video slot and explicit input rejection permits co
         assert.equal(spec.prompt, 'Natural moving water');
         assert.deepEqual(spec.inputs, []);
         assert.equal(spec.options.durationSeconds, 5);
-        assert.deepEqual(options?.selection, { slotId: 'video' });
+        assert.deepEqual(options?.selection, { slotId: 'video', expectedRevision: '17' });
         throw rejection;
       } } },
     },
-    scene: { title: 'scene', narration: '', imagePrompt: 'Natural moving water', durationSeconds: 5 }, kind: 'video', voiceId: '', projectId: 'project', existing: {}, approvedRevision: 'approved',
+    scene: { title: 'scene', narration: '', imagePrompt: 'Natural moving water', durationSeconds: 5 }, kind: 'video', voiceId: '', projectId: 'project', existing: {}, approvedRevision: '17',
     stopped: () => false, onChange: async (change) => { changes.push(change); }, onJob: () => {}, onStatus: () => {},
   }), rejection);
   assert.deepEqual(queriedSlots, [{ slotId: 'video' }]);
@@ -189,12 +191,12 @@ test('readAllSlotConfigs, assertConfiguration, and transcribeSource query per-sl
     music: 'music.generate',
   };
   const revisions = {
-    main: 'rev-main-1',
-    image: 'rev-image-1',
-    narration: 'rev-narration-1',
-    transcribe: 'rev-transcribe-1',
-    video: 'rev-video-1',
-    music: 'rev-music-1',
+    main: '1',
+    image: '2',
+    narration: '3',
+    transcribe: '4',
+    video: '5',
+    music: '6',
   };
   const queriedSlots = [];
   const client = {
@@ -215,7 +217,7 @@ test('readAllSlotConfigs, assertConfiguration, and transcribeSource query per-sl
       artifacts: { uploadStream: async ({ body, signal }) => { assert.deepEqual(body, new Uint8Array([1, 2, 3])); signal.throwIfAborted(); return { artifactId: 'audio-art-1' }; } },
       scenarioJobs: {
         submit: async (_spec, options) => {
-          assert.deepEqual(options?.selection, { slotId: 'transcribe' });
+          assert.deepEqual(options?.selection, { slotId: 'transcribe', expectedRevision: revisions.transcribe });
           return { job: { jobId: 'stt-job-1', status: 'completed', transcription: { text: 'Hello world' } } };
         },
       },
@@ -235,7 +237,7 @@ test('readAllSlotConfigs, assertConfiguration, and transcribeSource query per-sl
   assert.deepEqual(queriedSlots, ['music', 'video']);
 
   // Changing only the music slot revision fails assertConfiguration for music without requiring main to change.
-  revisions.music = 'rev-music-2';
+  revisions.music = '7';
   await assert.rejects(
     assertConfiguration(client, merged.slotRevisions, 'music.generate'),
     ConfigurationChangedError,
@@ -261,4 +263,65 @@ test('readAllSlotConfigs, assertConfiguration, and transcribeSource query per-sl
   });
   assert.deepEqual(queriedSlots, ['transcribe', 'transcribe']);
   assert.equal(savedStates.at(-1).text, 'Hello world');
+});
+
+test('an unavailable optional music slot does not block an approved image job', async () => {
+  const client = { aiConfig: { async get({ slotId }) {
+    if (slotId === 'music') throw new Error('offline');
+    return { revision: 'ready-' + slotId, effectiveSelections: slotId === 'image'
+      ? [{ capabilityContract: 'image.generate', state: 'ready' }] : [] };
+  } } };
+  const result = await readAllSlotConfigs(client);
+  const approved = parseSlotRevisions(result.revision);
+  assert.equal(approved.music, undefined);
+  await assertConfiguration(client, approved, 'image.generate');
+  await assert.rejects(() => assertConfiguration(client, approved, 'music.generate'), ConfigurationChangedError);
+});
+
+test('instrumental backing tracks respect the selected model and duration', () => {
+  const music = { supportsInstrumental: true, lyricsMode: 'optional', maxDurationSeconds: 240 };
+  const model = { capabilityProfile: { detail: { oneofKind: 'music', music } } };
+  assert.deepEqual(musicRequest(model, '', 200), { durationSeconds: 200, instrumental: true, lyrics: '' });
+  assert.deepEqual(musicRequest(model, 'a verse', 30), { durationSeconds: 30, lyrics: 'a verse' });
+  assert.throws(() => musicRequest(model, '', 241), /240/);
+  music.lyricsMode = 'required';
+  assert.throws(() => musicRequest(model, '', 30), /歌词/);
+  music.lyricsMode = 'unsupported';
+  assert.throws(() => musicRequest(model, 'a verse', 30), /歌词/);
+});
+
+test('imported and finished scenes can be composed without reselecting unrelated models', () => {
+  const scenes = [
+    { sourceAssetId: 'recording', visualKind: 'video', narration: '' },
+    { narration: 'done' },
+    { narration: 'new', visualKind: 'video' },
+  ];
+  const saved = [{}, { image: {}, narration: {} }, {}];
+  assert.deepEqual(pendingMediaCapabilities(scenes, saved, true, false), ['video.generate', 'audio.synthesize']);
+  saved[2].video = {};
+  assert.deepEqual(pendingMediaCapabilities(scenes, saved, false, false), []);
+  assert.deepEqual(pendingMediaCapabilities(scenes, saved, false, true), ['music.generate']);
+});
+
+test('a saved transcription opens without a new model or a second submission', async () => {
+  const options = { startSeconds: 1, endSeconds: 3, language: '', timestamps: false };
+  let saved;
+  await transcribeSource({
+    source: { transcriptionRequest: { ...options, jobId: 'existing' } },
+    client: { ai: { scenarioJobs: { get: async id => {
+      assert.equal(id, 'existing');
+      return { job: { jobId: id, status: 'completed', transcription: { text: '录音内容' } } };
+    } } } },
+    options, stopped: () => false, onJob() {}, onChange: async result => { saved = result; },
+  });
+  assert.equal(saved.text, '录音内容');
+  assert.equal(saved.jobId, 'existing');
+});
+
+test('reading a failed transcription never starts a billable replacement', async () => {
+  const options = { startSeconds: 0, endSeconds: 2, language: '', timestamps: false };
+  await assert.rejects(transcribeSource({
+    source: { transcriptionRequest: { ...options, jobId: 'failed' } }, options,
+    client: { ai: { scenarioJobs: { get: async () => ({ job: { status: 'failed' } }) } } },
+  }), /重新转写/);
 });

@@ -33,6 +33,19 @@ export function parseStoryboard(source: string): Storyboard {
   };
 }
 
+/** Each paragraph becomes one editable scene. No model or media job runs here. */
+export function storyboardFromScript(script: string): Storyboard {
+  const paragraphs = script.trim().split(/\r?\n(?:[ \t]*\r?\n)+/).map(part => part.trim());
+  if (!paragraphs[0] || paragraphs.length > 12) throw new Error('请用空行分隔 1 到 12 段旁白。');
+  if (paragraphs.some(part => part.length > 1200)) throw new Error('每段旁白最多 1200 字，请用空行分成多个场景。');
+  return {
+    title: Array.from(paragraphs[0].split(/\r?\n/)[0]).slice(0, 48).join(''),
+    scenes: paragraphs.map((narration, index) => ({
+      title: '场景 ' + (index + 1), narration, imagePrompt: '',
+    })),
+  };
+}
+
 export function storyboardMessages(material: string, durationSeconds: number, sceneCount?: number) {
   if (!material.trim() || material.length > 12000) throw new Error('请提供 1–12000 字符的事实材料。');
   if (![30, 45, 60].includes(durationSeconds)) throw new Error('请选择支持的目标时长。');

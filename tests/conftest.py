@@ -40,6 +40,7 @@ _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", ""}
 _real_connect = socket.socket.connect
 _real_connect_ex = socket.socket.connect_ex
 _real_create_connection = socket.create_connection
+_real_getaddrinfo = socket.getaddrinfo
 
 
 class NetworkCallInTestError(RuntimeError):
@@ -100,15 +101,21 @@ def _block_network():
             raise _blocked(address)
         return _real_create_connection(address, *args, **kwargs)
 
-    socket.socket.connect = guarded_connect
-    socket.socket.connect_ex = guarded_connect_ex
-    socket.create_connection = guarded_create_connection
-    try:
+    def guarded_getaddrinfo(host, port, *args, **kwargs):
+        if host is not None and not _is_loopback((host, port)):
+            raise _blocked((host, port))
+        return _real_getaddrinfo(host, port, *args, **kwargs)
+
+    # A system proxy can listen on loopback and forward paid requests outside
+    # the test process. Route HTTP clients through the guarded resolver instead.
+    with pytest.MonkeyPatch.context() as network:
+        network.setenv("NO_PROXY", "*")
+        network.setenv("no_proxy", "*")
+        network.setattr(socket, "getaddrinfo", guarded_getaddrinfo)
+        network.setattr(socket.socket, "connect", guarded_connect)
+        network.setattr(socket.socket, "connect_ex", guarded_connect_ex)
+        network.setattr(socket, "create_connection", guarded_create_connection)
         yield
-    finally:
-        socket.socket.connect = _real_connect
-        socket.socket.connect_ex = _real_connect_ex
-        socket.create_connection = _real_create_connection
 
 
 def pytest_configure(config):

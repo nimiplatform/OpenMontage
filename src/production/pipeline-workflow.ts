@@ -74,11 +74,11 @@ export function storyboardFromArtifacts(artifacts: Record<string, Record<string,
       const required = Array.isArray(scene.required_assets) ? scene.required_assets as Record<string, unknown>[] : [];
       const visuals = required.filter((asset) => ['video', 'image'].includes(String(asset.type)));
       const unsupported = required.find((asset) => !['video', 'image', 'narration', 'music'].includes(String(asset.type)));
-      if (unsupported || visuals.length !== 1) throw new Error('场景 ' + (index + 1) + ' 需要尚未接入的素材或多图层制作。当前可执行每场景一个主画面，原计划未被自动降级。请修订分镜或等待对应工具接入。');
+      if (unsupported || visuals.length !== 1) throw new Error('场景 ' + (index + 1) + ' 只能使用一个主画面。请保留一张图片或一段视频，可额外添加旁白和配乐。');
       const visual = visuals[0];
       if (visual.source !== 'generate' && typeof visual.source_asset_id !== 'string') throw new Error('场景 ' + (index + 1) + ' 需要实际源素材，请先导入并在分镜中选择来源。');
       const voice = required.find((asset) => asset.type === 'narration');
-      if (voice && voice.source !== 'generate') throw new Error('导入旁白的时间对齐仍在迁移，当前分镜不能把源音频当作已生成旁白。');
+      if (voice && voice.source !== 'generate') throw new Error('这里不能直接使用录音作旁白。请先转写录音，用校对后的文字生成配音。');
       const section = sections.find((entry) => entry.id === scene.script_section_id) || sections[index];
       return {
         id: String(scene.id), title: String(section?.label || scene.description || '场景 ' + (index + 1)).slice(0, 100),

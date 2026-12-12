@@ -133,7 +133,6 @@
 .backlot-app .bl-empty h2 { font-size: 24px; font-weight: 500; }
 .backlot-app .bl-empty h3 { font-size: 20px; }
 .backlot-app .bl-empty p { font-size: 14px; }
-.backlot-app .bl-footer { display: flex; justify-content: space-between; gap: 18px; margin-top: 70px; padding-top: 20px; border-top: 1px solid var(--border-soft); color: var(--text-3); font-size: 11px; }
 .backlot-app .bl-lightbox { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; border: 0; margin: 0; z-index: 100; background: #070708f5; display: flex; align-items: center; justify-content: center; padding: 60px 30px; }
 .backlot-app .bl-lightbox img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .backlot-app .bl-lightbox button { position: absolute; top: 20px; right: 25px; padding: 10px; background: #202027; color: white; border-radius: 6px; border: 1px solid #45454e; }
@@ -169,7 +168,6 @@
   .backlot-app .section-title { flex-wrap: wrap; }
   .backlot-app .section-title .meta { margin-left: 0; }
   .backlot-app .bl-run { flex-wrap: wrap; }
-  .backlot-app .bl-footer { flex-direction: column; }
 }
 @media (prefers-reduced-motion: reduce) { .backlot-app *, .backlot-app *::before, .backlot-app *::after { animation: none !important; transition: none !important; } }
 

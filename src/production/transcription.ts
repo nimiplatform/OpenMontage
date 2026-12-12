@@ -4,7 +4,7 @@ import { assertConfiguration, completedJob, type SourceMedia, type SourceTranscr
 
 export async function transcribeSource(input: {
   media: OpenMontageMedia;
-  client: NimiAppRuntimeClient; source: SourceMedia; approvedRevision: string;
+  client: NimiAppRuntimeClient; source: SourceMedia; approvedRevision?: string;
   options: Pick<SourceTranscription, 'startSeconds' | 'endSeconds' | 'language' | 'timestamps'>;
   restart?: boolean;
   signal: AbortSignal;
@@ -13,13 +13,16 @@ export async function transcribeSource(input: {
 }): Promise<void> {
   const { client, options, source } = input;
   const previous = source.transcriptionRequest || source.transcription;
-  if (previous?.pendingSubmission) throw new Error('上次转写提交结果不确定，请先在 Nimi 核对任务，不能盲目重复提交。');
+  if (previous?.pendingSubmission) throw new Error('上次转写提交结果不确定，请先在 Nimi 核对任务，核对后再提交。');
   const same = !input.restart && previous && (['startSeconds', 'endSeconds', 'language', 'timestamps'] as const).every((key) => previous[key] === options[key]);
   let state: SourceTranscription = same ? { ...previous } : { ...options };
   let job = previous?.jobId ? (await client.ai.scenarioJobs.get(previous.jobId)).job : null;
   if (!same && job && !['completed', 'failed', 'canceled', 'timeout'].includes(job.status)) throw new Error('原转写任务仍在运行，请先继续或取消原任务，再更改范围。');
   if (!same) job = null;
-  if (!job || ['failed', 'canceled', 'timeout'].includes(job.status)) {
+  if (job && ['failed', 'canceled', 'timeout'].includes(job.status)) {
+    throw new Error('原转写任务已结束且没有结果。如需新任务，请选择“重新转写”。');
+  }
+  if (!job) {
     await assertConfiguration(client, { transcribe: input.approvedRevision }, 'audio.transcribe');
     if (input.stopped()) throw new Error('已停止转写。');
     const operationId = crypto.randomUUID(); input.onPreparation(operationId);
@@ -58,7 +61,7 @@ export async function transcribeSource(input: {
               },
             ],
           },
-          { selection: { slotId: 'transcribe' } },
+          { selection: { slotId: 'transcribe', expectedRevision: input.approvedRevision } },
         )
       ).job;
     } catch (cause) {

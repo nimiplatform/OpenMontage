@@ -105,7 +105,7 @@ function RemoteWorkspace({ kind }: { kind: 'web' | 'android' }) {
         </section>
       )}
       <MontagePlatformProvider key={viewKey} platform={platform}>
-        <BacklotWorkspace connectionControl={<nimi-status-pill variant="pill" align="end" />} />
+        <BacklotWorkspace />
       </MontagePlatformProvider>
     </>
   );

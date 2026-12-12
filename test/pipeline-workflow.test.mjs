@@ -18,7 +18,7 @@ test('original scene plans preserve the actual script and selected source rather
 test('unported layers cannot silently disappear from the original scene plan', () => {
   const layered = structuredClone(documents);
   layered.scene_plan.scenes[0].required_assets.push({ type: 'diagram', source: 'generate', description: 'Explanatory overlay' });
-  assert.throws(() => storyboardFromArtifacts(layered, ''), /未被自动降级/);
+  assert.throws(() => storyboardFromArtifacts(layered, ''), /只能使用一个主画面/);
 });
 
 test('all stage prompts fit the published text-turn message shape', () => {

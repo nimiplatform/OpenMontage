@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseStoryboard, storyboardMessages } from '../src/production/storyboard.ts';
+import { parseStoryboard, storyboardFromScript, storyboardMessages } from '../src/production/storyboard.ts';
 
 const scene = { title: '场景', narration: '已提供的事实', imagePrompt: '对应事实的画面' };
 test('storyboard parsing rejects incomplete and unusable model output before generation', () => {
@@ -28,4 +28,12 @@ test('the planning input keeps supplied source material separate from the direct
   assert.equal(messages[1].role, 'user');
   assert.ok(messages[1].text.includes('用户提供的事实'));
   assert.throws(() => storyboardMessages('', 45));
+});
+
+test('manual storyboards keep every paragraph and require a visual description before generation', () => {
+  const plan = storyboardFromScript('第一行\n仍是第一段。\n\n第二个镜头。');
+  assert.deepEqual(plan.scenes.map(scene => scene.narration), ['第一行\n仍是第一段。', '第二个镜头。']);
+  assert.throws(() => parseStoryboard(JSON.stringify(plan)), /画面描述/);
+  assert.throws(() => storyboardFromScript(Array(13).fill('镜头').join('\n\n')), /12/);
+  assert.throws(() => storyboardFromScript('字'.repeat(1201)), /1200/);
 });

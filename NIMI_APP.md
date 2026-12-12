@@ -1,6 +1,6 @@
 # OpenMontage
 
-Produce narrated 720p videos from topic briefs, imported source footage, and AI-generated media in a stage-gated Backlot studio. Review the idea, script, scene plan, and filmstrip assets, approve materials before local composition, then inspect and export your finished video and subtitles.
+Plan a narrated video, review scenes, and export a 720p movie. Start with a brief, a script you wrote, or existing footage and audio.
 
 ## What you can do
 
@@ -12,7 +12,7 @@ Produce narrated 720p videos from topic briefs, imported source footage, and AI-
 ## Getting started
 
 1. Open OpenMontage from Nimi Home on **Windows x64** or **macOS Apple Silicon (arm64)** (Intel macOS is not a declared target).
-2. Click **AI 设置** (AI Settings) and select the Nimi-managed Local or Cloud models for the capabilities your workflow uses (text, image, speech synthesis, and optionally speech transcription, video, or music). OpenMontage uses your saved Nimi selections and never substitutes models silently.
+2. Use the Nimi button on the side to choose models for the steps you want to generate. For a quick explainer, you can also paste your narration, separate scenes with blank lines and add your own image descriptions.
 3. In Backlot, click **新建制作** (New Production), choose **快速图文解说** (Quick Image Explainer) or **混合素材制作** (Hybrid), provide your brief or import source media, and review and approve each stage before generating missing assets or composing the final video.
 4. Preview the rendered MP4 in **成片** (Renders) and export the video and subtitle sidecars using their separate download actions.
 
@@ -20,7 +20,7 @@ Video composition and audio preparation run locally in the desktop App using bun
 
 ## Working from a browser or Android
 
-Keep Nimi Home and OpenMontage open on your primary PC. Open the browser studio from the [OpenMontage App page](https://nimi.ai/apps/openmontage) and sign in with the same Nimi account. The connection button at the top shows the computer connection and lets you reconnect or sign out.
+Keep Nimi Home and OpenMontage open on your primary PC. Open the browser studio from the [OpenMontage App page](https://nimi.ai/apps/openmontage) and sign in with the same Nimi account. The Nimi button on the side shows the computer connection and lets you reconnect or sign out.
 
 In Nimi Home, allow the browser studio to use the media operations it needs from OpenMontage on that computer. The browser can then prepare a storyboard, generate pictures and narration, request a render, and play or download the result. Desktop, browser and Android projects each have their own library.
 
@@ -37,8 +37,8 @@ If the connection drops during a render, reconnect and choose **读取原合成�
 
 - Composition outputs a horizontal **1280 × 720** canvas. Planning durations are targets; actual duration follows generated media and approved edits.
 - The current Backlot workspace interface is in Simplified Chinese.
-- Automatic word-level subtitle alignment, multilingual dubbing, stock-footage retrieval, avatars, layered motion graphics, and the remaining upstream catalogue workflows are not yet integrated; a catalogue entry alone does not establish an executable workflow.
-- AI music generation requires lyrics under the current contract; AI music and reference-image video generation remain unverified in end-to-end runs.
+- This workspace supports the two workflows above. Word-level subtitle alignment, multilingual dubbing, stock search, avatars and layered motion graphics are unavailable.
+- For instrumental music, select a model that supports it and leave the lyrics blank. For a song, enter the lyrics or import your own recording.
 - Remote companion transfers are capped at **128 MiB** per individual source/preview file and **64 MiB** for combined composition inputs.
 
 ## License and support

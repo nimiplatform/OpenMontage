@@ -1,9 +1,7 @@
 import type { DetailedHTMLProps, HTMLAttributes } from 'react';
 import type {
-  NimiModelPillIntrinsicProps,
   NimiShellBootstrap,
   NimiShellIntrinsicProps,
-  NimiStatusPillIntrinsicProps,
 } from '@nimiplatform/app-shell';
 
 declare global {
@@ -15,8 +13,6 @@ declare module 'react' {
   namespace JSX {
     interface IntrinsicElements {
       'nimi-shell': DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & NimiShellIntrinsicProps;
-      'nimi-status-pill': DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & NimiStatusPillIntrinsicProps;
-      'nimi-model-pill': DetailedHTMLProps<HTMLAttributes<HTMLElement>, HTMLElement> & NimiModelPillIntrinsicProps;
     }
   }
 }
