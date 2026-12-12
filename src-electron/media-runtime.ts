@@ -278,10 +278,10 @@ export class MediaRenderer {
     try {
       const source = 'source.' + extension;
       await writeFile(path.join(workspace, source), input.bytes);
-      const result = await this.runWorker(active, workspace, { operation: 'prepare-audio', project_dir: workspace, source, startSeconds: input.startSeconds, endSeconds: input.endSeconds });
+      const result = await this.runWorker(active, workspace, { operation: 'prepare-audio', project_dir: workspace, source, maxOutputBytes: MAX_PREVIEW_BYTES, startSeconds: input.startSeconds, endSeconds: input.endSeconds });
       if (active.canceled) throw new Error('Audio preparation was canceled.');
       const bytes = new Uint8Array(await readFile(path.join(workspace, 'transcription.wav')));
-      if (!bytes.byteLength || bytes.byteLength > 32 * 1024 * 1024) throw new Error('Prepared audio exceeds the current Nimi transcription input limit. Select a shorter source range.');
+      if (!bytes.byteLength || bytes.byteLength > MAX_PREVIEW_BYTES) throw new Error('转写音频过大或为空，请重新选择片段。');
       return { bytes, mimeType: 'audio/wav', durationSeconds: Number(result.durationSeconds), sourceOffsetSeconds: Number(result.sourceOffsetSeconds) };
     } finally {
       try { await rm(workspace, { recursive: true, force: true }); }

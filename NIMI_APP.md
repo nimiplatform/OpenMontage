@@ -1,46 +1,27 @@
 # OpenMontage
 
-Plan a narrated video, review scenes, and export a 720p movie. Start with a brief, a script you wrote, or existing footage and audio.
+Make a 720p video from your own footage, narration or notes. Review the shots, listen to the audio and check subtitle timing before you save the finished MP4.
 
-## What you can do
+## Start a production
 
-- **Quick Image Explainer**: Turn a written brief into an editable script and scene plan, generate scene images and narration via Nimi, review or regenerate individual scenes, and render a narrated MP4 locally.
-- **Basic Hybrid Production**: Combine imported video, image, and audio files with Nimi-generated clips, images, and narration on one timeline, with editable source trim ranges and playback speed.
-- **Source Transcription**: Select a time range on imported audio or video, transcribe speech through Nimi, revise the recognized text, and export `.txt` (previous successful text is kept if a new request fails).
-- **Subtitles**: Build paragraph cues from actual narration timing or add cues manually, adjust text, timing, position, and font size, export `.srt` / `.vtt`, or burn captions into the video and recompose locally.
+Launch OpenMontage from Nimi Home and select **新建制作** in Backlot. The studio uses Simplified Chinese. Use the **Nimi button on the side** to choose models for the tasks you need.
 
-## Getting started
+- **自备材料快速解说** creates an illustrated explainer. Enter a brief for a proposed script, or paste your own narration with blank lines between scenes. Add an image description to each scene. Approve the plan to generate missing images and speech. Review or redo individual assets before rendering.
+- **混合素材制作** combines imported pictures, video and audio with generated media. You can transcribe a source range, revise the text, set source trims and playback speed, and add music. For instrumental music, leave lyrics blank and select a model that supports it.
+- **出镜口播** keeps the picture and voice from one MP4 or WebM recording up to 64 MiB. Choose a range of at least one second. Select a speech recognition model that returns word times, then click **转写此范围**. Check the transcript in **剧本**. Confirm the cut and speed to align captions with the original speech. This workflow needs no generated visuals or replacement voice.
 
-1. Open OpenMontage from Nimi Home on **Windows x64** or **macOS Apple Silicon (arm64)** (Intel macOS is not a declared target).
-2. Use the Nimi button on the side to choose models for the steps you want to generate. For a quick explainer, you can also paste your narration, separate scenes with blank lines and add your own image descriptions.
-3. In Backlot, click **新建制作** (New Production), choose **快速图文解说** (Quick Image Explainer) or **混合素材制作** (Hybrid), provide your brief or import source media, and review and approve each stage before generating missing assets or composing the final video.
-4. Preview the rendered MP4 in **成片** (Renders) and export the video and subtitle sidecars using their separate download actions.
+Use **字幕** to adjust text, timing, placement and font size. Export SRT or VTT separately, or apply the captions and render again. In **成片**, check the picture and sound and download the MP4. Project export does not post to a social account.
 
-Video composition and audio preparation run locally in the desktop App using bundled Python, Node, Remotion, and FFmpeg — no separate media toolchain installation is required.
+## Work from another device
 
-## Working from a browser or Android
+Keep Nimi Home and OpenMontage running on your PC. Open the [web companion](https://nimi.ai/apps/openmontage) under the same account and allow the media operations you need. The PC processes and renders the media. Desktop, browser and Android registrations have separate project libraries.
 
-Keep Nimi Home and OpenMontage open on your primary PC. Open the browser studio from the [OpenMontage App page](https://nimi.ai/apps/openmontage) and sign in with the same Nimi account. The Nimi button on the side shows the computer connection and lets you reconnect or sign out.
+After a disconnect, reconnect and select **读取原合成结果** to retrieve the original render. Keep the PC app open until the result is saved. On Android, stay in the app while choosing where to save files.
 
-In Nimi Home, allow the browser studio to use the media operations it needs from OpenMontage on that computer. The browser can then prepare a storyboard, generate pictures and narration, request a render, and play or download the result. Desktop, browser and Android projects each have their own library.
+## Data, costs and limits
 
-If the connection drops during a render, reconnect and choose **读取原合成结果** to collect the original job. Keep the PC App open until the result is saved. On Android, keep the App open while choosing where to save the MP4 or subtitles. Android footage import and the complete hybrid workflow have limited verification.
+Files, drafts and job references are stored in the app workspace on your PC. A cloud model receives the material needed for its task and may incur charges. The studio has no price quote. Check an uncertain submission before starting another job.
 
-## Data handling and costs
+The desktop app targets Windows x64 and Apple Silicon Macs. Rendering uses a horizontal 1280 × 720 canvas. A source or preview can be up to 128 MiB. All inputs for a single render must fit in 64 MiB. The other workflow descriptions in the catalogue depend on additional tools. Automated dubbing, avatars, stock retrieval, layered effects and word-by-word highlighting are unavailable here.
 
-- Projects, checkpoints, decision logs, job references, imported source files, and generated or rendered media are stored in Nimi-mediated private storage on your PC.
-- PC, Web, and Android registrations keep separate project stores; existing PC projects remain in their original registration.
-- Changing an approved plan invalidates affected downstream checkpoints and media, while unchanged assets are retained on retry. Uncertain submissions pause rather than blindly repeating generation.
-- Cloud AI services receive only the inputs needed for the selected task and may incur provider charges. Actual cost quotes are unavailable in the interface. Keep Nimi running while working and export finished work you want to keep.
-
-## Current limitations
-
-- Composition outputs a horizontal **1280 × 720** canvas. Planning durations are targets; actual duration follows generated media and approved edits.
-- The current Backlot workspace interface is in Simplified Chinese.
-- This workspace supports the two workflows above. Word-level subtitle alignment, multilingual dubbing, stock search, avatars and layered motion graphics are unavailable.
-- For instrumental music, select a model that supports it and leave the lyrics blank. For a song, enter the lyrics or import your own recording.
-- Remote companion transfers are capped at **128 MiB** per individual source/preview file and **64 MiB** for combined composition inputs.
-
-## License and support
-
-OpenMontage for Nimi is adapted from open-source [OpenMontage](https://github.com/OpenMontageInc/OpenMontage) under `AGPL-3.0-only`. For help, report the App version, workflow, and redacted error details (excluding credentials and private footage) on [GitHub Issues](https://github.com/nimiplatform/OpenMontage/issues).
+OpenMontage for Nimi is adapted from [OpenMontage](https://github.com/OpenMontageInc/OpenMontage) under the AGPL-3.0-only license. [Report a problem](https://github.com/nimiplatform/OpenMontage/issues) with the app version and the step that failed. Keep credentials and private footage out of the report.

@@ -53,7 +53,11 @@ export function summarizeProject(project: ProductionProject): ProjectSummary {
 }
 
 export function newProductionProject(pipelineId = 'nimi-image-explainer'): ProductionProject {
-  return { id: crypto.randomUUID(), pipelineId, material: '', duration: 45, voiceId: '', storyboard: null, assets: [], needsConfirmation: true, checkpoints: {} };
+  return {
+    id: crypto.randomUUID(), pipelineId, material: '', duration: 45, voiceId: '',
+    storyboard: null, assets: [], needsConfirmation: true, checkpoints: {},
+    ...(pipelineId === 'talking-head' && { narrationEnabled: false }),
+  };
 }
 
 export function serializeProject(project: ProductionProject) {

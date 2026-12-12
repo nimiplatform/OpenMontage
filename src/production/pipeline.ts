@@ -38,3 +38,36 @@ export function assetManifest(project: ProductionProject) {
 export function renderReport(video: MediaRenderResult, output: NonNullable<ProductionProject['output']>) {
   return { version: '1.0', outputs: [{ path: output.relativePath, format: 'mp4', resolution: video.width + 'x' + video.height, duration_seconds: video.durationSeconds, file_size_bytes: video.bytes.byteLength }], verification_notes: ['Local worker verified video and audio streams with FFprobe. Subjective sound quality requires listening.'] };
 }
+
+export function reviewForRender(video: MediaRenderResult, output: NonNullable<ProductionProject['output']>) {
+  return {
+    version: '1.0', output_path: output.relativePath, status: 'revise',
+    checks: {
+      technical_probe: {
+        valid_container: true, duration_seconds: video.durationSeconds, resolution: video.width + 'x' + video.height,
+        has_audio: video.hasAudio, file_size_bytes: video.bytes.byteLength,
+      },
+      visual_spotcheck: { issues: ['请检查画面'] },
+      audio_spotcheck: { issues: ['请检查声音'] },
+      promise_preservation: { render_runtime_used: 'remotion', issues: ['请确认成片符合制作意图'] },
+      subtitle_check: { subtitles_expected: !!output.subtitlesApplied, issues: output.subtitlesApplied ? ['请检查字幕内容与时间'] : [] },
+    },
+  };
+}
+
+export function approveFinalReview(review: Record<string, unknown>) {
+  const checks = review.checks as ReturnType<typeof reviewForRender>['checks'];
+  return {
+    ...review,
+    status: 'pass',
+    checks: {
+      ...checks, visual_spotcheck: { issues: [] }, audio_spotcheck: { issues: [] },
+      promise_preservation: { render_runtime_used: 'remotion', delivery_promise_honored: true },
+      subtitle_check: {
+        subtitles_expected: checks.subtitle_check.subtitles_expected,
+        subtitles_present: checks.subtitle_check.subtitles_expected, issues: [],
+      },
+    },
+    metadata: { review_source: 'user-confirmed-in-app', confirmed_at: new Date().toISOString() },
+  };
+}

@@ -1,7 +1,7 @@
 import type { SubtitleCue } from '../../src-electron/media-contract.js';
 import type { ProductionProject } from './project-store.js';
 
-export type SubtitleDraft = { cues: SubtitleCue[]; origin: 'narration' | 'manual'; fontSize: number; position: 'top-center' | 'bottom-center' | 'center' };
+export type SubtitleDraft = { cues: SubtitleCue[]; origin: 'narration' | 'manual' | 'transcription'; fontSize: number; position: 'top-center' | 'bottom-center' | 'center' };
 export type SubtitleTrack = SubtitleDraft & { srtPath: string; vttPath: string };
 
 export function validateCues(cues: readonly SubtitleCue[], duration?: number): SubtitleCue[] {

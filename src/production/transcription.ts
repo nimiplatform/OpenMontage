@@ -13,7 +13,7 @@ export async function transcribeSource(input: {
 }): Promise<void> {
   const { client, options, source } = input;
   const previous = source.transcriptionRequest || source.transcription;
-  if (previous?.pendingSubmission) throw new Error('上次转写提交结果不确定，请先在 Nimi 核对任务，核对后再提交。');
+  if (previous?.pendingSubmission) throw new Error('上次转写提交结果不确定，请先在 Nimi 核对任务。');
   const same = !input.restart && previous && (['startSeconds', 'endSeconds', 'language', 'timestamps'] as const).every((key) => previous[key] === options[key]);
   let state: SourceTranscription = same ? { ...previous } : { ...options };
   let job = previous?.jobId ? (await client.ai.scenarioJobs.get(previous.jobId)).job : null;
@@ -77,6 +77,13 @@ export async function transcribeSource(input: {
     const result = await completedJob(client, job, input.onStatus);
     const transcriptText = result.transcription?.text ?? '';
     if (!transcriptText.trim()) throw new Error('转写任务已结束，但服务没有返回转写文本。请检查原任务结果。');
-    await input.onChange({ ...state, text: same && previous?.edited ? previous.text : transcriptText, originalText: transcriptText, edited: same ? previous?.edited : false, error: undefined });
+    const words = options.timestamps ? result.transcription?.words : undefined;
+    if (options.timestamps && !words?.length) {
+      throw new Error('模型没有返回词语时间。请用侧边的 Nimi 按钮选择支持时间戳的转写模型，再选择“重新转写”。');
+    }
+    await input.onChange({
+      ...state, words, text: same && previous?.edited ? previous.text : transcriptText,
+      originalText: transcriptText, edited: same ? previous?.edited : false, error: undefined,
+    });
   } finally { input.onJob(null); }
 }

@@ -1,5 +1,5 @@
 import type { NimiAIConfigSnapshot } from '@nimiplatform/sdk';
-import type { NimiAppRuntimeClient, NimiLocalAppScenarioJob, NimiLocalAppScenarioJobSpec } from '@nimiplatform/sdk/app';
+import type { NimiAppRuntimeClient, NimiLocalAppScenarioJob, NimiLocalAppScenarioJobSpec, NimiLocalAppSpeechTranscript } from '@nimiplatform/sdk/app';
 import type { StoryScene } from './storyboard.js';
 
 export type OpenMontageSlotId = 'main' | 'image' | 'narration' | 'transcribe' | 'video' | 'music';
@@ -79,17 +79,21 @@ export async function readAllSlotConfigs(client: NimiAppRuntimeClient): Promise<
   };
 }
 
+export function selectionProfile(selection: NimiAIConfigSnapshot['effectiveSelections'][number] | undefined) {
+  const resource = selection?.resource;
+  return selection?.capabilityProfile ?? (
+    resource?.oneofKind === 'local' ? resource.local.capabilityProfile :
+    resource?.oneofKind === 'cloud' ? resource.cloud.target.capabilityProfile :
+    resource?.oneofKind === 'external' ? resource.external.target.capabilityProfile : undefined
+  );
+}
+
 export function musicRequest(
   selection: NimiAIConfigSnapshot['effectiveSelections'][number] | undefined,
   lyrics: string | undefined,
   duration: number,
 ) {
-  const resource = selection?.resource;
-  const profile = selection?.capabilityProfile ?? (
-    resource?.oneofKind === 'local' ? resource.local.capabilityProfile :
-    resource?.oneofKind === 'cloud' ? resource.cloud.target.capabilityProfile :
-    resource?.oneofKind === 'external' ? resource.external.target.capabilityProfile : undefined
-  );
+  const profile = selectionProfile(selection);
   const music = profile?.detail?.oneofKind === 'music' ? profile.detail.music : undefined;
   const durationSeconds = Math.ceil(duration);
   const words = lyrics?.trim() || '';
@@ -106,7 +110,7 @@ export function musicRequest(
 }
 
 export type GeneratedMedia = { readonly artifactId: string; readonly relativePath: string; bytes: Uint8Array; readonly mimeType: string; durationSeconds?: number };
-export type SourceTranscription = { jobId?: string; pendingSubmission?: boolean; startSeconds: number; endSeconds: number; language: string; timestamps: boolean; text?: string; originalText?: string; edited?: boolean; error?: string };
+export type SourceTranscription = { words?: NimiLocalAppSpeechTranscript['words']; jobId?: string; pendingSubmission?: boolean; startSeconds: number; endSeconds: number; language: string; timestamps: boolean; text?: string; originalText?: string; edited?: boolean; error?: string };
 export type SourceMedia = { id: string; name: string; relativePath: string; mimeType: string; bytes: Uint8Array; durationSeconds?: number; width?: number; height?: number; referenceArtifactId?: string; transcription?: SourceTranscription; transcriptionRequest?: SourceTranscription };
 export type MediaKind = 'image' | 'video' | 'narration' | 'music';
 export type SceneGeneration = { imageJobId?: string; videoJobId?: string; narrationJobId?: string; musicJobId?: string; image?: GeneratedMedia; video?: GeneratedMedia; narration?: GeneratedMedia; music?: GeneratedMedia; source?: SourceMedia; pendingSubmission?: MediaKind };

@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 const PYTHON_VERSION = '3.14.4';
-const NODE_VERSION = '24.22.3';
+const NODE_VERSION = '24.24.0';
 const PIP_VERSION = '26.2.2';
 const FFMPEG_VERSION = '9.0.1';
 const MACOS = process.platform === 'darwin' && process.arch === 'arm64';
@@ -112,7 +112,7 @@ export async function prepareMediaRuntime(appRoot, resourcesDirectory) {
     }
     const nodeDistribution = `node-v${NODE_VERSION}-${MACOS ? 'darwin-arm64' : 'win-x64'}`;
     const nodeFilename = nodeDistribution + (MACOS ? '.tar.xz' : '.zip');
-    const nodeArchive = await download(`https://nodejs.org/dist/v${NODE_VERSION}/${nodeFilename}`, path.join(downloads, nodeFilename), MACOS ? '1d64136c8a43d648d1b3bad10797a4c995b1ca032d2bde8799de43b37f058fe5' : 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f');
+    const nodeArchive = await download(`https://nodejs.org/dist/v${NODE_VERSION}/${nodeFilename}`, path.join(downloads, nodeFilename), MACOS ? 'b44dda7ea8b483f634fc68905757ce3f75f20a52467d748a12dfc364eb605960' : '97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc');
     const nodeExtract = path.join(temporary, 'node-extracted');
     await extract(nodeArchive, nodeExtract, appRoot);
     const nodeRoot = path.join(runtimeRoot, 'node');

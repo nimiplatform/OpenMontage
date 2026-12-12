@@ -180,7 +180,7 @@ try {
     : path.join(expectedPackageRoot, 'resources');
   await assertCleanAppBundle(resourcesRoot);
   await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--test', 'test/media/checkpoint.test.mjs', 'test/media/media-runtime.test.mjs', 'test/media/subtitles.test.mjs'], { cwd: appRoot, stdio: 'inherit', windowsHide: true });
+    const child = spawn(process.execPath, ['--test', 'test/media/checkpoint.test.mjs', 'test/media/media-runtime.test.mjs', 'test/media/subtitles.test.mjs', 'test/media/talking-head.test.mjs'], { cwd: appRoot, stdio: 'inherit', windowsHide: true });
     child.once('error', reject);
     child.once('close', (code) => (code === 0 ? resolve() : reject(new Error(`Packaged media tests failed (${code}).`))));
   });

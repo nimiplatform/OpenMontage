@@ -10,10 +10,13 @@ import {
   type SourceMedia, type SourceTranscription,
 } from './generation.js';
 import { transcribeSource } from './transcription.js';
-import { narrationCues, validateCues, type SubtitleTrack } from './subtitles.js';
+import {
+  talkingHeadBrief, talkingHeadCaptions, talkingHeadEdit, talkingHeadRecording, talkingHeadScenePlan, talkingHeadScript,
+} from './talking-head.js';
+import { narrationCues, validateCues, type SubtitleDraft, type SubtitleTrack } from './subtitles.js';
 import { parseStoryboard, storyboardFromScript, storyboardMessages, type StoryScene } from './storyboard.js';
 import { newProductionProject, ProductionProjectStore, recordProductionDecision, summarizeProject, projectTitle, type ProductionProject, type ProjectSummary } from './project-store.js';
-import { assetManifest, renderReport, scenePlanArtifact } from './pipeline.js';
+import { approveFinalReview, assetManifest, renderReport, reviewForRender, scenePlanArtifact } from './pipeline.js';
 import { approveProposalPacket, nextPipelineStage, parseStageArtifacts, stageMessages, stageNames, storyboardFromArtifacts } from './pipeline-workflow.js';
 import { retainSceneAssets } from './scene-revision.js';
 
@@ -49,6 +52,7 @@ export function useProductionController() {
   const [workingStage, setWorkingStage] = useState<string | null>(null);
   const pipeline = pipelines.find((item) => item.id === project.pipelineId);
   const originalWorkflow = project.pipelineId !== 'nimi-image-explainer';
+  const talkingHead = project.pipelineId === 'talking-head';
   const [library, setLibrary] = useState<ProjectSummary[]>([]);
   const [saveStatus, setSaveStatus] = useState('正在读取项目');
   const [saveError, setSaveError] = useState('');
@@ -287,11 +291,12 @@ export function useProductionController() {
   const finishRender = async (result: MediaRenderResult, renderId: string, subtitlesApplied: boolean) => {
     const current = projectRef.current;
     if (current.pendingRender && current.pendingRender.inputKey !== renderInputKey(current)) throw new Error('制作输入已改变，原合成不能覆盖当前项目。请先结束这次等待，再明确创建新合成。');
+    if (talkingHead && !result.hasAudio) throw new Error('成片没有保留原声，请检查原视频的音轨。');
     setVideo(result);
     const output = await repository.saveVideo(current, result, subtitlesApplied, renderId);
     await saveProject(updateProject({ output }));
     if (originalWorkflow) {
-      const finalReview = { version: '1.0', output_path: output!.relativePath, status: 'revise', checks: { technical_probe: { valid_container: true, duration_seconds: result.durationSeconds, resolution: result.width + 'x' + result.height, has_audio: result.hasAudio, file_size_bytes: result.bytes.byteLength }, visual_spotcheck: { issues: ['等待用户检查画面'] }, audio_spotcheck: { issues: ['等待用户确认声音符合方案'] }, promise_preservation: { render_runtime_used: 'remotion', issues: ['等待用户确认制作意图'] }, subtitle_check: { subtitles_expected: subtitlesApplied, subtitles_present: subtitlesApplied, issues: subtitlesApplied ? ['等待用户确认字幕内容与时间'] : [] } } };
+      const finalReview = reviewForRender(result, output!);
       await workflowCheckpoint('compose', { render_report: renderReport(result, output!), final_review: finalReview }, 'awaiting_human');
     } else await checkpoint('compose', 'completed', { render_report: renderReport(result, output!) });
     await clearPendingRender();
@@ -414,7 +419,7 @@ export function useProductionController() {
     updateProject({ voiceId, needsConfirmation: true, output: undefined, checkpoints: {}, assets: projectRef.current.assets.map((scene) => ({ ...scene, narration: undefined, narrationJobId: undefined, ...(scene.pendingSubmission === 'narration' ? { pendingSubmission: undefined } : {}) })) });
     setVideo(undefined);
   };
-  const modelSummary = [
+  const modelSummary = talkingHead ? '原始画面和原声 · 使用已转写的时间轴' : [
     ...(originalWorkflow || !storyboard ? [['text.generate', '文字']] : []), ['image.generate', '配图'],
     ...(project.narrationEnabled === false ? [] : [['audio.synthesize', '旁白']]),
     ...(originalWorkflow && project.visualMode !== 'image' ? [['video.generate', '视频']] : []),
@@ -444,9 +449,54 @@ export function useProductionController() {
       artifacts: Object.fromEntries(Object.entries(projectRef.current.artifacts || {}).filter(([name]) => !staleArtifacts.has(name))),
       ...(following.some((entry) => entry.name === 'scene_plan') ? { storyboard: null, assets: [] } : {}),
       ...(index <= pipeline.stages.findIndex((entry) => entry.name === 'scene_plan') ? { needsConfirmation: true } : {}),
+      ...(talkingHead && following.some(entry => entry.name === 'assets') ? { subtitleTrack: undefined, subtitleDraft: undefined } : {}),
       ...(stage !== 'publish' ? { output: undefined } : {}),
     });
     if (stage !== 'publish') setVideo(undefined);
+  };
+
+  const saveSubtitleTrack = async (draft: SubtitleDraft, duration?: number): Promise<SubtitleTrack> => {
+    if (!Number.isInteger(draft.fontSize) || draft.fontSize < 12 || draft.fontSize > 96) {
+      throw new Error('字幕字号应为 12–96 的整数。');
+    }
+    const cues = validateCues(draft.cues, duration);
+    const files = await media.exportSubtitles({ cues });
+    const base = 'projects/' + projectRef.current.id + '/subtitles/' + crypto.randomUUID();
+    const srtPath = base + '.srt';
+    const vttPath = base + '.vtt';
+    await client.storage.assets.write({ relativePath: srtPath, body: new TextEncoder().encode(files.srt), mediaType: 'application/x-subrip' });
+    await client.storage.assets.write({ relativePath: vttPath, body: new TextEncoder().encode(files.vtt), mediaType: 'text/vtt' });
+    return { ...draft, cues, srtPath, vttPath };
+  };
+
+  const prepareRecordingStage = async (stage: string) => {
+    const current = projectRef.current;
+    switch (stage) {
+      case 'idea':
+        await workflowCheckpoint(stage, talkingHeadBrief(current), 'awaiting_human');
+        break;
+      case 'script':
+        await workflowCheckpoint(stage, { script: talkingHeadScript(current) }, 'awaiting_human');
+        break;
+      case 'scene_plan': {
+        const scene_plan = talkingHeadScenePlan(current);
+        const storyboard = storyboardFromArtifacts({ ...current.artifacts, scene_plan }, projectTitle(current));
+        updateProject({ storyboard, assets: [{}], needsConfirmation: true });
+        await workflowCheckpoint(stage, { scene_plan }, 'awaiting_human');
+        break;
+      }
+      case 'assets': {
+        const draft = talkingHeadCaptions(current, talkingHeadEdit(current));
+        const track = await saveSubtitleTrack(draft);
+        const { source } = talkingHeadRecording(current);
+        updateProject({ assets: [{ source }], subtitleDraft: draft, subtitleTrack: track });
+        await workflowCheckpoint(stage, { asset_manifest: assetManifest(projectRef.current) }, 'awaiting_human');
+        break;
+      }
+      case 'edit':
+        await workflowCheckpoint(stage, { edit_decisions: talkingHeadEdit(current) }, 'awaiting_human');
+        break;
+    }
   };
 
   const runOriginalStage = async (stage: string) => {
@@ -460,8 +510,15 @@ export function useProductionController() {
       // Project export copies the reviewed output; it does not consume the changed AI configuration.
       if (stage !== 'publish' && index > pipeline.stages.findIndex((entry) => entry.name === 'scene_plan') && needsConfirmation) throw new Error('制作内容或所选模型有变化，请先重新确认分镜。');
       if (stage === 'research' || !['idea', 'proposal', 'script', 'scene_plan', 'assets', 'edit', 'compose', 'publish'].includes(stage)) throw new Error('“' + (stageNames[stage] || stage) + '”需要当前无法使用的制作工具。');
+      if (talkingHead && stage !== 'publish') talkingHeadRecording(projectRef.current);
       discardFollowingStages(stage);
       await saveProject();
+      if (talkingHead && ['idea', 'script', 'scene_plan', 'assets', 'edit'].includes(stage)) {
+        setProgress('正在整理' + stageNames[stage]);
+        await checkpoint(stage, 'in_progress', {});
+        await prepareRecordingStage(stage);
+        return true;
+      }
       if (stage === 'assets') { await generateWorkflowAssets(); return true; }
       if (stage === 'compose') return await render();
       await checkpoint(stage, 'in_progress', {});
@@ -532,9 +589,17 @@ export function useProductionController() {
       if (stage === 'proposal' && artifacts.proposal_packet) {
         artifacts = { ...artifacts, proposal_packet: approveProposalPacket(artifacts.proposal_packet) };
       }
+      if (talkingHead && stage === 'edit') {
+        const draft = talkingHeadCaptions(current, artifacts.edit_decisions);
+        // Reuse the approved files when the cut hasn't changed the cue times.
+        if (JSON.stringify(current.subtitleTrack?.cues) !== JSON.stringify(draft.cues)) {
+          const track = await saveSubtitleTrack(draft);
+          updateProject({ subtitleDraft: draft, subtitleTrack: track });
+          await workflowCheckpoint('assets', { asset_manifest: assetManifest(projectRef.current) }, 'completed', true);
+        }
+      }
       if (stage === 'compose') {
-        const review = { ...artifacts.final_review, status: 'pass', checks: { ...(artifacts.final_review.checks as Record<string, unknown>), visual_spotcheck: { issues: [] }, audio_spotcheck: { issues: [] }, promise_preservation: { render_runtime_used: 'remotion', delivery_promise_honored: true }, subtitle_check: { issues: [] } }, metadata: { review_source: 'user-confirmed-in-app', confirmed_at: new Date().toISOString() } };
-        artifacts = { ...artifacts, final_review: review };
+        artifacts = { ...artifacts, final_review: approveFinalReview(artifacts.final_review) };
       }
       if (stage === 'publish') {
         if (!current.output || !repository) throw new Error('没有可导出的成片。');
@@ -556,6 +621,11 @@ export function useProductionController() {
     if (!pipeline || busy) return;
     setBusy('planning'); setError(null);
     try {
+      if (talkingHead && stage === 'edit') talkingHeadCaptions(projectRef.current, artifacts.edit_decisions);
+      if (talkingHead && stage === 'script') {
+        const sections = artifacts.script.sections as { text: string }[];
+        if (sections.some(section => !section.text.trim())) throw new Error('请补全每个口播段落的字幕。');
+      }
       if (stage === 'scene_plan') storyboardFromArtifacts({ ...projectRef.current.artifacts, ...artifacts }, projectTitle(projectRef.current));
       const current = projectRef.current;
       const revision = await media.checkpoint({
@@ -642,6 +712,10 @@ export function useProductionController() {
       const extensions: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/mpeg': 'mp3', 'audio/wav': 'wav' };
       if (!extensions[file.type]) throw new Error('当前素材入口支持 PNG/JPEG/WebP、MP4/WebM 和 MP3/WAV。');
       if (file.size > 128 * 1024 * 1024) throw new Error('文件超过 128 MiB。请截取需要的片段或压缩后再导入。');
+      if (talkingHead && file.type !== 'video/mp4' && file.type !== 'video/webm') {
+        throw new Error('请选择一段带原声的 MP4 或 WebM 视频。');
+      }
+      if (talkingHead && file.size > 64 * 1024 * 1024) throw new Error('这段视频超过单次合成的 64 MiB 限制，请先剪短或压缩。');
       const source: SourceMedia = { id: crypto.randomUUID(), name: file.name, relativePath: '', mimeType: file.type, bytes: new Uint8Array(await file.arrayBuffer()) };
       source.relativePath = 'projects/' + projectRef.current.id + '/sources/' + source.id + '.' + extensions[file.type];
       const url = URL.createObjectURL(file);
@@ -649,9 +723,23 @@ export function useProductionController() {
         if (file.type.startsWith('image/')) { const bitmap = await createImageBitmap(file); source.width = bitmap.width; source.height = bitmap.height; bitmap.close(); }
         else { const element = document.createElement(file.type.startsWith('video/') ? 'video' : 'audio'); await new Promise<void>((resolve, reject) => { element.onloadedmetadata = () => { source.durationSeconds = element.duration; if (element instanceof HTMLVideoElement) { source.width = element.videoWidth; source.height = element.videoHeight; } resolve(); }; element.onerror = () => reject(new Error('源素材无法解码。')); element.src = url; }); element.removeAttribute('src'); element.load(); }
       } finally { URL.revokeObjectURL(url); }
+      if (talkingHead && (!source.durationSeconds || !Number.isFinite(source.durationSeconds) || source.durationSeconds < 1)) {
+        throw new Error('请导入时长至少一秒的口播视频。');
+      }
       await client.storage.assets.write({ relativePath: source.relativePath, body: file, mediaType: file.type });
       recordActivity('导入源素材', file.name);
-      await saveProject(updateProject({ sources: [...(projectRef.current.sources || []), source], needsConfirmation: true }));
+      const current = projectRef.current;
+      if (talkingHead) {
+        await saveProject(updateProject({
+          sources: [source], duration: source.durationSeconds!,
+          material: current.material && current.material !== current.sources?.[0]?.name ? current.material : file.name,
+          needsConfirmation: true, checkpoints: {}, artifacts: {}, assets: [], storyboard: null,
+          subtitleDraft: undefined, subtitleTrack: undefined, output: undefined,
+        }));
+        setVideo(undefined);
+      } else {
+        await saveProject(updateProject({ sources: [...(current.sources || []), source], needsConfirmation: true }));
+      }
     } catch (cause) { setError(errorMessage(cause)); }
     finally { setBusy(null); setProgress(''); }
   };
@@ -668,7 +756,15 @@ export function useProductionController() {
         onChange: async (transcription) => {
           const previous = projectRef.current.sources?.find((item) => item.id === sourceId);
           if (transcription.jobId && transcription.jobId !== (previous?.transcriptionRequest || previous?.transcription)?.jobId) recordActivity('转写任务已登记', transcription.jobId);
-          await saveProject(updateProject({ sources: projectRef.current.sources!.map((item) => item.id !== sourceId ? item : transcription.text !== undefined ? { ...item, transcription, transcriptionRequest: undefined } : { ...item, transcriptionRequest: transcription }) }));
+          if (talkingHead && transcription.text !== undefined && previous?.transcription?.jobId !== transcription.jobId) {
+            discardFollowingStages('idea');
+            updateProject({ duration: transcription.endSeconds - transcription.startSeconds });
+          }
+          await saveProject(updateProject({
+            sources: projectRef.current.sources!.map(item => item.id !== sourceId ? item :
+              transcription.text !== undefined ? { ...item, transcription, transcriptionRequest: undefined } :
+                { ...item, transcriptionRequest: transcription }),
+          }));
         },
       });
       recordActivity('源素材转写已收存', source.name);
@@ -704,6 +800,10 @@ export function useProductionController() {
     if (busy) return;
     setError(null); setBusy('planning');
     try {
+      if (talkingHead) {
+        await saveProject(updateProject({ subtitleDraft: talkingHeadCaptions(projectRef.current) }));
+        return;
+      }
       for (const [index, scene] of projectRef.current.assets.entries()) if (scene.narration && !scene.narration.durationSeconds) updateAssets(index, { narration: { ...scene.narration, durationSeconds: await measureMediaDuration(scene.narration) } });
       const cues = validateCues(narrationCues(projectRef.current), video?.durationSeconds);
       await saveProject(updateProject({ subtitleDraft: { cues, origin: 'narration', fontSize: 36, position: 'bottom-center' } }));
@@ -723,16 +823,8 @@ export function useProductionController() {
     setError(null); setBusy('planning'); setProgress(remove ? '正在移除字幕并准备合成' : '正在保存字幕并准备合成');
     try {
       if (current.checkpoints.assets?.status !== 'completed') throw new Error('请先完成素材审阅。');
-      if (originalWorkflow && !current.artifacts?.edit_decisions) throw new Error('请先完成剪辑方案。');
-      let track: SubtitleTrack | undefined;
-      if (!remove) {
-        if (!Number.isInteger(draft!.fontSize) || draft!.fontSize < 12 || draft!.fontSize > 96) throw new Error('字幕字号应为 12–96 的整数。');
-        const files = await exportSubtitleDraft(); const id = crypto.randomUUID();
-        const srtPath = 'projects/' + current.id + '/subtitles/' + id + '.srt'; const vttPath = 'projects/' + current.id + '/subtitles/' + id + '.vtt';
-          await client.storage.assets.write({ relativePath: srtPath, body: new TextEncoder().encode(files.srt), mediaType: 'application/x-subrip' });
-        await client.storage.assets.write({ relativePath: vttPath, body: new TextEncoder().encode(files.vtt), mediaType: 'text/vtt' });
-        track = { ...draft!, cues: validateCues(draft!.cues), srtPath, vttPath };
-      }
+      if (originalWorkflow && current.checkpoints.edit?.status !== 'completed') throw new Error('请先完成并确认剪辑方案。');
+      const track = remove ? undefined : await saveSubtitleTrack(draft!, video?.durationSeconds);
       const checkpoints = Object.fromEntries(Object.entries(current.checkpoints).filter(([name]) => !['compose', 'publish'].includes(name)));
       updateProject({ subtitleTrack: track, checkpoints, output: undefined }); setVideo(undefined);
       await workflowCheckpoint('assets', { asset_manifest: assetManifest(projectRef.current) }, 'completed', true);
@@ -778,6 +870,6 @@ export function useProductionController() {
   return { project, library, loaded, connected, refreshVoices, editingLocked: !!busy || !!project.pendingRender, pendingRender: project.pendingRender, locked: !connected || !!busy || !!project.pendingRender, recoverRender, abandonRender, saveStatus, saveError, voices, voiceReady, voiceError, displayedConfig, requiresGeneration: required.length > 0,
     busy, progress, error: error || loadError, video, videoUrl, completeAssets, needsConfirmation, modelSummary,
     updateProject, openProject, chooseVoice, splitScript, prepare, generateAssets, render, stop,
-    editScene, regenerate, addScene, removeScene, moveScene, pipelines, pipeline, pipelineError, refreshPipeline, originalWorkflow, workingStage, runOriginalStage, approveOriginalStage, reviseOriginalArtifact, importSource,
+    editScene, regenerate, addScene, removeScene, moveScene, pipelines, pipeline, pipelineError, refreshPipeline, originalWorkflow, talkingHead, workingStage, runOriginalStage, approveOriginalStage, reviseOriginalArtifact, importSource,
     transcribeSourceFile, editTranscription, keepSavedTranscription, createNarrationSubtitles, exportSubtitleDraft, applySubtitles };
 }

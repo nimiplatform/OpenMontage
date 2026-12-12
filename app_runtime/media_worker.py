@@ -71,8 +71,9 @@ def prepare_audio(request: dict[str, Any]) -> dict[str, Any]:
     end = float(request.get("endSeconds") if request.get("endSeconds") is not None else total)
     if not all(math.isfinite(value) for value in [start, end, total]) or start < 0 or end <= start or end > total + 0.05:
         raise ValueError("Select an audio range within the source duration.")
-    if (end - start) * 32000 + 44 > 32 * 1024 * 1024:
-        raise ValueError("This range exceeds Nimi's current inline audio limit. Select a shorter range to transcribe.")
+    # The PC transfers a mono 16 kHz 16-bit WAV to the UI for streaming.
+    if (end - start) * 32000 + 78 > request["maxOutputBytes"]:
+        raise ValueError("转写音频超过单个文件的传输上限，请缩短所选范围。")
     output = root / "transcription.wav"
     subprocess.run([shutil.which("ffmpeg"), "-nostdin", "-v", "error", "-i", str(source), "-ss", str(start), "-t", str(end - start), "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(output)], capture_output=True, timeout=120, check=True)
     return {"durationSeconds": audio_duration(output), "sourceOffsetSeconds": start}
@@ -152,12 +153,12 @@ def apply_edit_decisions(request: dict[str, Any]) -> list[dict[str, Any]]:
         return request["scenes"]
     validate_artifact("edit_decisions", edits)
     if edits["render_runtime"] != "remotion" or edits.get("composition_mode") == "atelier":
-        raise ValueError("This App render path requires the approved Remotion composition. Other render paths are still being migrated.")
+        raise ValueError("请选择 Remotion 模板合成后再导出。")
     if edits.get("overlays") or edits.get("audio", {}).get("sfx") or edits.get("transitions"):
-        raise ValueError("The selected overlay, SFX or transition has not been migrated yet. It will not be silently omitted.")
+        raise ValueError("请在剪辑方案中移除叠加图层、额外音效和转场，当前支持顺序剪辑。")
     if edits.get("subtitles", {}).get("enabled"):
         if edits["subtitles"].get("source") != "project-subtitles" or edits["subtitles"].get("style", "sentence") != "sentence":
-            raise ValueError("Select the project's reviewed sentence subtitles. Other subtitle sources and word highlighting are not connected yet.")
+            raise ValueError("请使用当前项目中已校对的整句字幕。")
         validate_subtitle_cues((request.get("subtitles") or {}).get("cues"))
     lookup = {scene.get("visualAssetId"): scene for scene in request["scenes"]}
     scenes = []
@@ -166,18 +167,44 @@ def apply_edit_decisions(request: dict[str, Any]) -> list[dict[str, Any]]:
         if not source:
             raise ValueError(f"The cut references an unavailable visual asset: {cut['source']}")
         if cut.get("layer", "primary") != "primary" or any(cut.get(key) not in (None, "", "none", "cut") for key in ["transition_in", "transition_out"]):
-            raise ValueError("Layered cuts and this transition are not yet connected to this App renderer.")
+            raise ValueError("请按顺序排列主画面，使用直接切换。")
         transform = cut.get("transform") or {}
         if transform.get("crop") or transform.get("position", "center") != "center":
-            raise ValueError("The requested crop or positioning is not yet connected to this App renderer.")
+            raise ValueError("请使用居中画面，取消自定义裁切和偏移。")
         if transform.get("animation", "static") not in {"static", "none", "zoom-in", "zoom-out", "pan-left", "pan-right", "ken-burns", "ken-burns-slow-zoom", "parallax"}:
-            raise ValueError("The requested motion is not connected to the selected renderer.")
+            raise ValueError("不支持此镜头运动，请选择静止、平移或缩放。")
         speed = float(cut.get("speed", 1))
         start, end = float(cut["in_seconds"]), float(cut["out_seconds"])
         if speed <= 0 or end <= start:
             raise ValueError("Each cut must have a positive source range and playback speed.")
         scenes.append({**source, "durationSeconds": (end - start) / speed, "sourceInSeconds": start, "speed": speed, "transform": transform, "backgroundColor": cut.get("backgroundColor"), "durationLocked": True, "explicitAudio": "narration" in edits.get("audio", {})})
     return scenes
+
+
+def source_speech(root: Path, scenes: list[dict[str, Any]], asset_id: str, index: int) -> Path:
+    """Use the selected video cut's original voice, at the reviewed playback rate."""
+    matches = [scene for scene in scenes if scene.get("visualAssetId") == asset_id]
+    if len(matches) != 1 or not matches[0]["visualMimeType"].startswith("video/"):
+        raise ValueError("请为原声选择唯一的视频片段。")
+    clip = matches[0]
+    speed = clip["speed"]
+    if not 0.5 <= speed <= 2:
+        raise ValueError("保留原声时请选择 0.5 到 2 倍速。")
+    video = project_file(root, clip["visual"])
+    output = root / f"source-speech-{index}.wav"
+    result = subprocess.run(
+        [
+            shutil.which("ffmpeg"), "-nostdin", "-v", "error", "-ss", str(clip["sourceInSeconds"]),
+            "-t", str(clip["durationSeconds"] * speed), "-i", str(video), "-map", "0:a:0",
+            "-vn", "-af", f"atempo={speed}", "-ar", "48000", "-c:a", "pcm_s16le", str(output),
+        ],
+        capture_output=True, timeout=120,
+    )
+    if result.returncode:
+        raise ValueError("无法读取这段视频的原声，请检查视频是否包含可播放的音轨。")
+    # Remotion must play only the normalized mix, or the voice is heard twice.
+    clip["muteSource"] = True
+    return output
 
 
 def render(request: dict[str, Any]) -> dict[str, Any]:
@@ -199,14 +226,14 @@ def render(request: dict[str, Any]) -> dict[str, Any]:
         referenced = {segment["asset_id"] for segment in narration_config.get("segments", [])}
         if voices.keys() - referenced:
             raise ValueError("The edit omits generated narration. Add its segments or explicitly revise the narration plan before rendering.")
-        for segment in narration_config.get("segments", []):
+        for index, segment in enumerate(narration_config.get("segments", [])):
             name = voices.get(segment["asset_id"])
-            if not name:
-                raise ValueError("The edit references an unavailable narration asset.")
-            audio_path = project_file(root, name)
-            length = audio_duration(audio_path)
+            audio_path = (
+                project_file(root, name) if name
+                else source_speech(root, selected_scenes, segment["asset_id"], index)
+            )
             start = float(segment["start_seconds"])
-            if segment.get("end_seconds") is not None and float(segment["end_seconds"]) < start + length - 0.05:
+            if segment.get("end_seconds") is not None and float(segment["end_seconds"]) < start + audio_duration(audio_path) - 0.05:
                 raise ValueError("The edit would truncate narration. Revise the narration or its timing first.")
             tracks.append({"path": str(audio_path), "role": "speech", "start_seconds": start, "volume": 1.0})
     validate_artifact("edit_decisions", decisions)
@@ -238,7 +265,7 @@ def render(request: dict[str, Any]) -> dict[str, Any]:
 
     props = {**decisions, "audio": audio_props, "cuts": [
         {**cut, "mediaType": "video" if scene.get("visualMimeType", "").startswith("video/") else "image",
-         "sourceInSeconds": scene.get("sourceInSeconds") or 0, "speed": scene.get("speed") or 1, "muteSource": bool(scene.get("audio"))}
+         "sourceInSeconds": scene.get("sourceInSeconds") or 0, "speed": scene.get("speed") or 1, "muteSource": bool(scene.get("audio") or scene.get("muteSource"))}
         for cut, scene in zip(decisions["cuts"], selected_scenes)
     ]}
     if request.get("subtitles") and edits.get("subtitles", {}).get("enabled", True):

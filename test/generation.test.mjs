@@ -8,7 +8,7 @@ import { build } from 'esbuild';
 const testRoot = path.resolve('.nimi/local/test/generation');
 await mkdir(testRoot, { recursive: true });
 await build({
-  entryPoints: ['src/production/generation.ts', 'src/production/transcription.ts'],
+  entryPoints: ['src/production/generation.ts', 'src/production/transcription.ts', 'src/production/talking-head.ts'],
   outdir: testRoot,
   bundle: true,
   platform: 'node',
@@ -324,4 +324,61 @@ test('reading a failed transcription never starts a billable replacement', async
     source: { transcriptionRequest: { ...options, jobId: 'failed' } }, options,
     client: { ai: { scenarioJobs: { get: async () => ({ job: { status: 'failed' } }) } } },
   }), /重新转写/);
+});
+
+const { spokenSections, talkingHeadCaptions, talkingHeadScript, talkingHeadEdit } =
+  await import(pathToFileURL(path.join(testRoot, 'talking-head.mjs')));
+
+test('camera subtitles follow the actual words, approved corrections, clip offset and speed', () => {
+  const words = [
+    { text: '我', startSeconds: 0.5, endSeconds: 0.7 },
+    { text: '来。', startSeconds: 0.7, endSeconds: 1.5 },
+    { text: 'One', startSeconds: 3, endSeconds: 3.5 },
+    { text: 'two.', startSeconds: 3.5, endSeconds: 4 },
+  ];
+  const project = {
+    sources: [{ id: 'video', mimeType: 'video/mp4', transcription: { words, startSeconds: 10, endSeconds: 15 } }],
+    artifacts: { brief: { title: 'Demo' } },
+  };
+  project.artifacts.script = talkingHeadScript(project);
+  const edit = talkingHeadEdit(project);
+  const sections = project.artifacts.script.sections;
+  assert.deepEqual(sections.map(s => s.text), ['我来。', 'One two.']);
+  sections[0].text = '我来！';
+  Object.assign(edit.cuts[0], { in_seconds: 11, out_seconds: 13.5, speed: 2 });
+  assert.deepEqual(talkingHeadCaptions(project, edit).cues, [
+    { text: '我来！', start: 0, end: 0.25 },
+    { text: 'One two.', start: 1, end: 1.25 },
+  ]);
+  edit.cuts[0].in_seconds = 9;
+  assert.throws(() => talkingHeadCaptions(project, edit), /已转写的范围/);
+  assert.equal(spokenSections([
+    { text: '你好', startSeconds: 0.1, endSeconds: 0.6 },
+    { text: '！', startSeconds: 0.6, endSeconds: 0.6 },
+  ])[0].text, '你好！');
+  assert.throws(() => spokenSections([]), /时间/);
+  assert.throws(() => spokenSections([{ text: 'line', startSeconds: 2, endSeconds: 2 }]), /无效/);
+});
+
+test('timestamped transcription keeps word times and never fabricates missing ones', async () => {
+  const options = { startSeconds: 8, endSeconds: 12, language: 'zh', timestamps: true };
+  const words = [{ text: '字幕', startSeconds: 0.3, endSeconds: 1.1 }];
+  const original = { text: '上一个结果' };
+  const transcript = { text: '字幕', words };
+  let last;
+  const input = {
+    client: { ai: { scenarioJobs: { get: async () => ({
+      job: { jobId: 'known', status: 'completed', transcription: transcript },
+    }) } } },
+    source: { transcription: original, transcriptionRequest: { jobId: 'known', ...options } },
+    options, stopped: () => false, onJob() {}, onChange: async result => { last = result; },
+  };
+  await transcribeSource(input);
+  assert.deepEqual(last.words, words);
+  assert.equal(last.startSeconds, 8);
+  last = undefined;
+  transcript.words = [];
+  await assert.rejects(transcribeSource(input), /没有返回词语时间/);
+  assert.equal(last, undefined);
+  assert.equal(input.source.transcription, original);
 });
