@@ -43,9 +43,8 @@ export function useProductionController() {
   const {kind,client,media,connected}=useMontagePlatform();
   const [project, setProject] = useState(newProductionProject);
   const projectRef = useRef(project);
-  const restored = useRef(false);
   const projectOpened = useRef(false);
-  const repository=useMemo(()=>new ProductionProjectStore(client,restored.current?projectRef.current:undefined),[client]);
+  const repository=useMemo(()=>new ProductionProjectStore(client, projectOpened.current ? projectRef.current : undefined),[client]);
   const [loaded, setLoaded] = useState(false);
   const [pipelines, setPipelines] = useState<PipelineDefinition[]>([]);
   const [pipelineError, setPipelineError] = useState('');
@@ -130,18 +129,26 @@ export function useProductionController() {
     let disposed = false;
     void (async () => {
       const projects = await repository.list();
-      const previous = !restored.current && projects[0] ? await repository.load(projects[0].id) : null;
       if (disposed) return;
       setLibrary(projects);
-      if (previous) {
-        projectOpened.current = true;
-        updateProject(previous);
-        if (previous.output) setVideo(await repository.readVideo(previous.output));
-        const unfinished = Object.values(previous.checkpoints).find((entry) => entry.status === 'failed');
-        if (unfinished?.error) setError('上次制作未完成：' + unfinished.error);
+      setLoadError('');
+      const recent = projects[0];
+      if (!projectOpened.current && recent?.stages?.some(item => item.stage === 'compose' && item.status === 'in_progress')) {
+        // Only an interrupted render needs an immediate recovery action.
+        try {
+          const pending = await repository.load(recent.id);
+          if (!disposed && pending.pendingRender) {
+            projectOpened.current = true;
+            updateProject(pending);
+          }
+        } catch (cause) {
+          if (!disposed) setError('无法恢复上次合成：' + errorMessage(cause));
+        }
       }
-      if (!disposed) { restored.current=true; setLoaded(true); setLoadError(''); setSaveStatus(previous ? '已恢复上次项目' : '新项目'); }
-    })().catch((cause) => { if (!disposed) { setLoadError('无法打开项目：' + errorMessage(cause)); setSaveStatus('读取失败'); } });
+      if (!disposed) setLoaded(true);
+    })().catch(cause => {
+      if (!disposed) { setLoadError('无法读取项目库：' + errorMessage(cause)); setSaveStatus('读取失败'); }
+    });
     void refreshVoices();
     void refreshPipeline();
     const shell = getNimiShell();
@@ -410,6 +417,8 @@ export function useProductionController() {
       projectOpened.current = true;
       projectRef.current = selected; setProject(selected);
       setVideo(output);
+      const failed = Object.values(selected.checkpoints).find(item => item.status === 'failed');
+      if (failed?.error) setError('上次制作未完成：' + failed.error);
       setLoaded(true); setSaveStatus(id ? '项目已打开' : '新项目');
       return true;
     } catch (cause) { setError('无法打开项目：' + errorMessage(cause)); setLoaded(true); return false; }

@@ -95,3 +95,34 @@ test('queued saves preserve accepted stage order and stop the caller on a failed
   await Promise.all([repository.save({ ...initial, voiceId: 'first' }), repository.save({ ...initial, voiceId: 'second' })]);
   assert.deepEqual(writes.filter((entry) => entry.path.includes('/projects/')).map((entry) => entry.value.voiceId), ['first', 'second']);
 });
+
+test('the library identifies a camera draft without loading a recording, and opening it reads each asset once', async () => {
+  const project = newProductionProject('talking-head');
+  project.material = 'Camera diary\nRetain the original sound';
+  const source = { id: 'camera', relativePath: 'projects/demo/clip.mp4', mimeType: 'video/mp4' };
+  project.sources = [source];
+  project.storyboard = { title: '', scenes: [{}, {}] };
+  project.assets = [{ source }, { source }];
+  const summary = summarizeProject(project);
+  assert.equal(summary.title, 'Camera diary');
+  assert.equal(summary.pipelineId, 'talking-head');
+  assert.equal(summary.posterPath, undefined);
+  const reads = [];
+  const store = new ProductionProjectStore({ storage: {
+    async readJson(path) {
+      reads.push(path);
+      return { value: path === 'production/library.json' ? [summary] : serializeProject(project) };
+    },
+    assets: { async read({ relativePath }) {
+      reads.push(relativePath);
+      return { asset: { sizeBytes: 3, mediaType: 'video/mp4' }, range: { length: 3 }, body: [new Uint8Array([4, 5, 6])] };
+    } },
+  } });
+  assert.deepEqual(await store.list(), [summary]);
+  assert.deepEqual(reads, ['production/library.json']);
+  const opened = await store.load(project.id);
+  assert.deepEqual(reads, ['production/library.json', 'production/projects/' + project.id + '.json', source.relativePath]);
+  assert.equal(opened.sources[0].bytes, opened.assets[0].source.bytes);
+  assert.equal(opened.sources[0].bytes, opened.assets[1].source.bytes);
+  assert.deepEqual(Array.from(opened.sources[0].bytes), [4, 5, 6]);
+});

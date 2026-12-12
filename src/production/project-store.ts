@@ -42,14 +42,15 @@ export function recordProductionDecision(project: ProductionProject, decision: P
   const fields = ['models', 'voice', 'renderer', 'frame', 'scene_count'] as const;
   return previous && fields.every((field) => previous[field] === decision[field]) ? decisions : [...decisions, decision];
 }
-export type ProjectSummary = { id: string; title: string; updatedAt: string; posterPath?: string; sceneCount?: number; hasOutput?: boolean; stages?: { stage: string; status: string }[] };
+export type ProjectSummary = { id: string; pipelineId: string; title: string; updatedAt: string; posterPath?: string; sceneCount?: number; hasOutput?: boolean; stages?: { stage: string; status: string }[] };
 export function projectTitle(project: ProductionProject): string {
   const title = project.storyboard?.title || project.artifacts?.script?.title || project.artifacts?.brief?.title || project.artifacts?.proposal_packet?.title;
-  return typeof title === 'string' && title.trim() ? title : '未命名制作';
+  return typeof title === 'string' && title.trim() ? title : project.material.trim().split(/\r?\n/)[0]?.slice(0, 80) || '未命名制作';
 }
 export function summarizeProject(project: ProductionProject): ProjectSummary {
-  const posterPath = project.assets.find((asset) => asset.image)?.image?.relativePath;
-  return { id: project.id, title: projectTitle(project), updatedAt: new Date().toISOString(), ...(posterPath ? { posterPath } : {}), sceneCount: project.storyboard?.scenes.length || 0, hasOutput: !!project.output, stages: Object.values(project.checkpoints).map((cp) => ({ stage: cp.stage, status: cp.status })) };
+  const posterPath = project.assets.find(asset => asset.image)?.image?.relativePath ??
+    project.assets.find(asset => asset.source?.mimeType.startsWith('image/'))?.source?.relativePath;
+  return { id: project.id, pipelineId: project.pipelineId, title: projectTitle(project), updatedAt: new Date().toISOString(), ...(posterPath ? { posterPath } : {}), sceneCount: project.storyboard?.scenes.length || 0, hasOutput: !!project.output, stages: Object.values(project.checkpoints).map((cp) => ({ stage: cp.stage, status: cp.status })) };
 }
 
 export function newProductionProject(pipelineId = 'nimi-image-explainer'): ProductionProject {
@@ -69,14 +70,14 @@ function notFound(error: unknown): boolean {
   return fields.reasonCode === 'APP_STORAGE_ENTRY_NOT_FOUND' || fields.reasonCode === 'not-found' || fields.code === 'not-found';
 }
 
-export async function readAsset(client: NimiAppRuntimeClient, relativePath: string): Promise<Uint8Array> {
+export async function readAsset(client: NimiAppRuntimeClient, relativePath: string) {
   const result = await client.storage.assets.read({ relativePath });
   if (result.asset.sizeBytes > 128 * 1024 * 1024) throw new Error('该素材超过当前预览支持的大小。');
   const bytes = new Uint8Array(result.range.length);
   let offset = 0;
   for await (const chunk of result.body) { bytes.set(chunk, offset); offset += chunk.length; }
   if (offset !== bytes.length) throw new Error('素材读取不完整，请重试打开项目。');
-  return bytes;
+  return { bytes, mimeType: result.asset.mediaType };
 }
 
 export class ProductionProjectStore {
@@ -110,15 +111,24 @@ export class ProductionProjectStore {
       || typeof project.pendingRender.inputKey !== 'string' || project.pendingRender.inputKey.length > 512 * 1024
       || typeof project.pendingRender.subtitlesApplied !== 'boolean')) throw new Error('未确认的合成记录不完整，未覆盖原项目。');
     this.savedCheckpoints.set(id, structuredClone(project.checkpoints));
-    for (const scene of project.assets) {
+    // One imported file can be used by multiple scenes and the soundtrack.
+    const loaded = new Map<string, Uint8Array>();
+    const restore = async (media: { relativePath: string; bytes: Uint8Array }) => {
+      let bytes = loaded.get(media.relativePath);
+      if (!bytes) {
+        bytes = (await readAsset(this.client, media.relativePath)).bytes;
+        loaded.set(media.relativePath, bytes);
+      }
+      media.bytes = bytes;
+    };
+    for (const scene of [...project.assets, project.musicState]) {
+      if (!scene) continue;
       for (const kind of ['image', 'video', 'narration', 'music', 'source'] as const) {
         const media = scene[kind];
-        if (media) media.bytes = await readAsset(this.client, media.relativePath);
+        if (media) await restore(media);
       }
     }
-    for (const source of project.sources || []) source.bytes = await readAsset(this.client, source.relativePath);
-    if (project.musicState?.music) project.musicState.music.bytes = await readAsset(this.client, project.musicState.music.relativePath);
-    if (project.musicState?.source) project.musicState.source.bytes = await readAsset(this.client, project.musicState.source.relativePath);
+    for (const source of project.sources || []) await restore(source);
     return project;
   }
 
@@ -157,6 +167,6 @@ export class ProductionProjectStore {
   }
 
   async readVideo(output: NonNullable<ProductionProject['output']>): Promise<MediaRenderResult> {
-    return { ...output, bytes: await readAsset(this.client, output.relativePath), mimeType: 'video/mp4' };
+    return { ...output, bytes: (await readAsset(this.client, output.relativePath)).bytes, mimeType: 'video/mp4' };
   }
 }

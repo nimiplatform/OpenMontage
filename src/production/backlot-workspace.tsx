@@ -4,7 +4,7 @@ import originalBacklotStyles from '../../backlot/ui/board.css?raw';
 import { SourceTranscriptionCard } from './source-transcription.js';
 import { SubtitleEditor } from './subtitle-editor.js';
 import { useMontagePlatform } from './platform.js';
-import { readAsset, summarizeProject, projectTitle, type ProductionProject, type ProjectSummary } from './project-store.js';
+import { readAsset, projectTitle, type ProjectSummary } from './project-store.js';
 import { useMediaUrl, useProductionController } from './use-production.js';
 import type { SceneGeneration, SourceMedia } from './generation.js';
 import './backlot-workspace.css';
@@ -22,27 +22,45 @@ type Controller = ReturnType<typeof useProductionController>;
 function duration(value: number) { const seconds = Math.round(value); return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0'); }
 function stageLabel(status?: string, active = false, paused = false) { return paused ? '已暂停' : status === 'completed' ? '已完成' : status === 'awaiting_human' ? '等待确认' : status === 'in_progress' ? active ? '进行中' : '待继续' : status === 'failed' ? '待处理' : '未开始'; }
 
-function LibraryCard({ summary, disabled, onOpen }: { summary: ProjectSummary; disabled: boolean; onOpen: () => void }) {
-  const platform=useMontagePlatform();
-  const [entry, setEntry] = useState(summary);
+function LibraryCard({ entry, stages, disabled, onOpen }: {
+  entry: ProjectSummary;
+  stages?: Controller['pipelines'][number]['stages'];
+  disabled: boolean;
+  onOpen: () => void;
+}) {
+  const { client } = useMontagePlatform();
   const [poster, setPoster] = useState<{ bytes: Uint8Array; mimeType: string }>();
   const url = useMediaUrl(poster);
   useEffect(() => {
+    if (!entry.posterPath) return;
     let active = true;
-    const client = platform.client;
-    void (async () => {
-      const { value } = await client.storage.readJson('production/projects/' + summary.id + '.json');
-      const project = value as unknown as ProductionProject;
-      const derived = { ...summarizeProject(project), updatedAt: summary.updatedAt };
-      if (active) setEntry(derived);
-      const image = project.assets.find((asset) => asset.image)?.image;
-      if (image) { const bytes = await readAsset(client, image.relativePath); if (active) setPoster({ bytes, mimeType: image.mimeType }); }
-    })().catch(() => { /* Opening the project reports the actual storage error. */ });
+    void readAsset(client, entry.posterPath).then(image => {
+      if (active) setPoster(image.mimeType?.startsWith('image/')
+        ? { bytes: image.bytes, mimeType: image.mimeType }
+        : undefined);
+    }).catch(() => { if (active) setPoster(undefined); });
     return () => { active = false; };
-  }, [platform.client, summary.id, summary.updatedAt]);
+  }, [client, entry.posterPath]);
+  const status = entry.stages?.some(item => item.status === 'failed') ? '待处理' :
+    entry.stages?.some(item => item.status === 'awaiting_human') ? '等待你的确认' :
+    entry.hasOutput ? '已有成片' : '继续制作';
   return <button className="lib-card" disabled={disabled} onClick={onOpen}>
-    <div className="lib-poster">{url ? <img src={url} alt="" /> : <span className="lp-txt"><Film size={32} /><span>等待第一张画面</span></span>}<span className="lp-live">{entry.hasOutput ? '已有成片' : entry.stages?.some((stage) => stage.status === 'awaiting_human') ? '等待你的确认' : '继续制作'}</span></div>
-    <div className="lib-body"><h3>{entry.title}</h3><div className="lb-meta"><span>{entry.sceneCount || 0} 个场景</span><time dateTime={entry.updatedAt}>{new Date(entry.updatedAt).toLocaleDateString('zh-CN')}</time></div><div className="mini-rail">{quickStages.map((stage) => <i key={stage.id} className={entry.stages?.find((item) => item.stage === stage.id)?.status === 'completed' ? 'd' : ''} title={stage.label} />)}</div></div>
+    <div className="lib-poster">
+      {url && entry.posterPath ? <img src={url} alt="" /> : (
+        <span className="lp-txt"><Film size={32} /><span>{pipelineNames[entry.pipelineId]}</span></span>
+      )}
+      <span className="lp-live">{status}</span>
+    </div>
+    <div className="lib-body">
+      <h3>{entry.title}</h3>
+      <div className="lb-meta">
+        <span>{entry.sceneCount ? entry.sceneCount + ' 个场景' : '草稿'}</span>
+        <time dateTime={entry.updatedAt}>{new Date(entry.updatedAt).toLocaleDateString('zh-CN')}</time>
+      </div>
+      <div className="mini-rail">{stages?.map(stage => (
+        <i key={stage.name} className={entry.stages?.some(item => item.stage === stage.name && item.status === 'completed') ? 'd' : ''} title={stageNames[stage.name]} />
+      ))}</div>
+    </div>
   </button>;
 }
 
@@ -205,7 +223,7 @@ export function BacklotWorkspace() {
     <header className="slate"><Clapperboard size={30} className="bl-brand-icon" aria-hidden="true" /><div><a className="bl-wordmark" href="#library" onClick={(event) => { event.preventDefault(); setView('library'); }}>OpenMontage / Backlot</a><h1>{view === 'library' ? '项目库' : view === 'pipelines' ? '选择制作流程' : projectTitle(c.project)}</h1></div>{view !== 'library' && <span className="chip">{pipelineNames[c.project.pipelineId] || c.project.pipelineId} · {scenes.length ? scenes.length + ' 场景' : '待规划'}</span>}<div className="spacer" />{(c.busy || c.pendingRender) && <span className="live"><span className="dot" />{c.busy ? '制作中' : '等待合成结果'}</span>}{view !== 'library' && <button className="bl-button" onClick={() => setView('library')}><ArrowLeft size={16} />项目库</button>}</header>
     <RenderRecovery c={c} />
     {(c.error || c.saveError) && <div className="bl-error" role="alert">{c.error}{c.saveError && <p>项目未保存：{c.saveError}</p>}</div>}
-    {view === 'pipelines' ? <PipelineChooser c={c} onChoose={(pipelineId) => void open('', pipelineId)} /> : view === 'library' ? <section aria-label="项目库"><div className="bl-library-intro"><div><h2>最近的制作</h2></div><button className="bl-primary" disabled={!c.loaded || c.locked} onClick={() => setView('pipelines')}><Plus size={17} />新建制作</button></div>{!c.loaded ? <p className="hint">正在读取项目…</p> : c.library.length ? <div className="lib-grid">{c.library.map((entry) => <LibraryCard key={entry.id} summary={entry} disabled={!c.loaded || c.locked} onOpen={() => void open(entry.id)} />)}</div> : <div className="bl-empty"><Clapperboard size={48} /><h2>还没有项目</h2><p>新建制作，从已有旁白或一段拍摄素材开始。</p></div>}{c.busy && <div className="bl-run" role="status">{c.progress}<button onClick={() => setView('board')}>返回当前项目<ArrowRight size={16} /></button></div>}</section> : <>
+    {view === 'pipelines' ? <PipelineChooser c={c} onChoose={(pipelineId) => void open('', pipelineId)} /> : view === 'library' ? <section aria-label="项目库"><div className="bl-library-intro"><div><h2>最近的制作</h2></div><button className="bl-primary" disabled={!c.loaded || c.locked} onClick={() => setView('pipelines')}><Plus size={17} />新建制作</button></div>{!c.loaded ? <p className="hint">正在读取项目…</p> : c.library.length ? <div className="lib-grid">{c.library.map((entry) => <LibraryCard key={entry.id} entry={entry} stages={c.pipelines.find(item => item.id === entry.pipelineId)?.stages} disabled={!c.loaded || c.locked} onOpen={() => void open(entry.id)} />)}</div> : <div className="bl-empty"><Clapperboard size={48} /><h2>还没有项目</h2><p>新建制作，从已有旁白或一段拍摄素材开始。</p></div>}{c.busy && <div className="bl-run" role="status">{c.progress}<button onClick={() => setView('board')}>返回当前项目<ArrowRight size={16} /></button></div>}</section> : <>
       <nav className="rail" aria-label="制作阶段">{stages.map((stage, index) => { const cp = c.project.checkpoints[stage.id]; const running = c.originalWorkflow ? c.workingStage === stage.id : ({ scene_plan: 'planning', assets: 'assets', compose: 'rendering' } as Record<string, string>)[stage.id] === c.busy; const cls = cp?.status === 'completed' ? 'done' : running ? 'active' : cp?.status === 'awaiting_human' ? 'await' : cp?.status === 'failed' ? 'failed' : ''; return <button key={stage.id} className={'stage ' + cls} onClick={() => { if (c.originalWorkflow) { setStageView(stage.id); setView('board'); } else setView(c.project.storyboard ? stage.view : 'brief'); }} aria-current={(c.originalWorkflow ? view !== 'brief' && view !== 'captions' && stage.id === viewedPipelineStage(c, view, stageView) : view === stage.view) ? 'step' : undefined}><span className="line" /><span className="node">{cp?.status === 'completed' ? <Check size={14} /> : index + 1}</span><span className="name">{stage.label}</span><span className="sub">{stageLabel(cp?.status, running, !!cp?.metadata?.scheduling_stopped_by_user)}</span></button>; })}</nav>
       <div className="bl-toolbar"><nav aria-label="项目区域">{([['board', '制作总览'], ['brief', '材料'], ['script', '剧本'], ['assets', '分镜与素材'], ['result', '成片'], ['captions', '字幕']] as const).map(([id, title]) => <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => { setStageView(null); setView(id); }} disabled={!c.originalWorkflow && !c.project.storyboard && !['brief', 'board'].includes(id)}>{title}</button>)}</nav><span aria-live="polite">{c.saveStatus}</span></div>
       {c.busy && <div className="bl-run" role="status"><span className="live"><span className="dot" />{c.progress}</span><button className="bl-button" onClick={() => void c.stop()}><Square size={13} />停止后续操作</button></div>}
