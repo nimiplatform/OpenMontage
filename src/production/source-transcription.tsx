@@ -58,14 +58,14 @@ export function SourceTranscriptionCard({ source, c }: { source: SourceMedia; c:
       : '转写完成后可以编辑和导出文字。请到字幕页添加段落并校对时间。'}</p>
     {invalidRange && <p className="bl-error" role="alert">请在原素材时长内选择{timestamps ? '至少 1 秒的' : '有效的'}片段。</p>}
     {Boolean(overLimit) && <p className="bl-error" role="alert">所选模型每次最多转写 {speech?.maxSourceDurationSeconds} 秒，请缩短范围。</p>}
-    {unsupported && <p className="bl-error" role="alert">请点侧边的 Nimi 按钮，选择支持词语时间戳的转写模型。</p>}
+    {unsupported && <p className="bl-error" role="alert">此转写需要模型支持词语时间戳。</p>}
     <div className="bl-actions">
       <button className="bl-button" disabled={c.locked || !!saved?.pendingSubmission || (!canResume && !canStart)}
         onClick={() => transcribe()}>
         {canResume ? '读取或继续原转写任务' : saved ? '转写此范围（新任务）' : '转写此范围'}
       </button>
       {canResume && <button className="bl-button" disabled={c.locked || !canStart} onClick={() => transcribe(true)}>重新转写（新任务）</button>}
-      {selection?.state !== 'ready' && <span className="bl-muted">开始新转写前，请用侧边的 Nimi 按钮选择转写模型。</span>}
+      {(unsupported || selection?.state !== 'ready') && <button className="bl-button" onClick={() => c.openModel('transcribe')}>选择转写模型</button>}
     </div>
     {saved?.pendingSubmission && <p className="bl-error">提交结果待核对，已暂停重复提交。</p>}
     {request && result && <button className="bl-button" disabled={c.locked || !!request.pendingSubmission} onClick={() => void c.keepSavedTranscription(source.id)}>保留已保存的转写</button>}

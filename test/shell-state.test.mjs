@@ -281,7 +281,7 @@ test('remote android shell state retains background pause for same identity but 
   );
   assert.equal(connected.scope, scope1);
   assert.equal(connected.connected, true);
-  assert.equal(connected.viewKey, 'identity-1');
+  assert.ok(connected.viewKey);
 
   const backgroundPaused = resolveRemoteShellState(
     {
@@ -300,7 +300,7 @@ test('remote android shell state retains background pause for same identity but 
   );
   assert.equal(backgroundPaused.scope, scope1);
   assert.equal(backgroundPaused.connected, false);
-  assert.equal(backgroundPaused.viewKey, 'identity-1');
+  assert.equal(backgroundPaused.viewKey, connected.viewKey);
 
   const unavailable = resolveRemoteShellState(
     {
@@ -318,4 +318,20 @@ test('remote android shell state retains background pause for same identity but 
     'android',
   );
   assert.deepEqual(unavailable, EMPTY_REMOTE_SHELL_STATE);
+});
+
+test('Android retains drafts only for the same account, PC and source revision', () => {
+  const signal = new AbortController().signal;
+  const resolve = (previous, bindingId, sourceRevision, accountId = 'one') => {
+    const scope = { ...makeScope(crypto.randomUUID()), client: { primary: { bindingId }, sourceRevision } };
+    return resolveRemoteShellState({ scope, snapshot: {
+      identity: { status: 'signed-in', viewKey: 'identity', user: { accountId }, signal },
+      runtime: { status: 'connected', scope }, webView: null,
+    } }, previous, 'android');
+  };
+  const first = resolve(EMPTY_REMOTE_SHELL_STATE, 'pc-a', 1);
+  assert.equal(resolve(first, 'pc-a', 1).viewKey, first.viewKey);
+  assert.notEqual(resolve(first, 'pc-b', 1).viewKey, first.viewKey);
+  assert.notEqual(resolve(first, 'pc-a', 2).viewKey, first.viewKey);
+  assert.notEqual(resolve(first, 'pc-a', 1, 'two').viewKey, first.viewKey);
 });

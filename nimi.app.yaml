@@ -6,7 +6,7 @@ carriers:
   - native
   - web
   - mobile
-surface_tone: auto
+surface_tone: dark
 access_mode: auth-required
 locales:
   en:

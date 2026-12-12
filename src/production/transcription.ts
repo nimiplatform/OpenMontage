@@ -1,10 +1,10 @@
 import type { NimiAppRuntimeClient } from '@nimiplatform/sdk/app';
 import type { OpenMontageMedia } from '../../src-electron/media-contract.js';
-import { assertConfiguration, completedJob, type SourceMedia, type SourceTranscription } from './generation.js';
+import { approvedSelection, type SlotRevision, assertConfiguration, completedJob, type SourceMedia, type SourceTranscription } from './generation.js';
 
 export async function transcribeSource(input: {
   media: OpenMontageMedia;
-  client: NimiAppRuntimeClient; source: SourceMedia; approvedRevision?: string;
+  client: NimiAppRuntimeClient; source: SourceMedia; approvedRevision?: SlotRevision;
   options: Pick<SourceTranscription, 'startSeconds' | 'endSeconds' | 'language' | 'timestamps'>;
   restart?: boolean;
   signal: AbortSignal;
@@ -61,7 +61,7 @@ export async function transcribeSource(input: {
               },
             ],
           },
-          { selection: { slotId: 'transcribe', expectedRevision: input.approvedRevision } },
+          { selection: approvedSelection('transcribe', input.approvedRevision) },
         )
       ).job;
     } catch (cause) {

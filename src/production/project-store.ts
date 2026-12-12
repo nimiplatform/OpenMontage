@@ -80,26 +80,73 @@ export async function readAsset(client: NimiAppRuntimeClient, relativePath: stri
   return { bytes, mimeType: result.asset.mediaType };
 }
 
+export class ProjectConflictError extends Error {
+  constructor() { super('该项目已在其他位置更新。当前草稿已保留，未覆盖其他修改。'); }
+}
+
+type SavedProject = { project: ProductionProject; updatedAt: string };
+
+// The storage service can reorder JSON object keys when returning a document.
+function documentKey(value: unknown) {
+  return JSON.stringify(value, (key, item) => key === 'bytes' ? undefined :
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+      : item);
+}
+
 export class ProductionProjectStore {
   private writes: Promise<void> = Promise.resolve();
-  private library: ProjectSummary[] = [];
-  private savedCheckpoints = new Map<string, ProductionProject['checkpoints']>();
-
+  private library?: ProjectSummary[];
   private readonly client: NimiAppRuntimeClient;
-  constructor(client: NimiAppRuntimeClient, retained?: ProductionProject) {
+  private readonly isCurrent: () => boolean;
+  private saved?: SavedProject;
+
+  constructor(client: NimiAppRuntimeClient, retained?: SavedProject, isCurrent = () => true) {
     this.client = client;
-    if(retained)this.savedCheckpoints.set(retained.id,structuredClone(retained.checkpoints));
+    this.saved = retained;
+    this.isCurrent = isCurrent;
   }
 
-  async list(): Promise<ProjectSummary[]> {
+  get baseline() { return this.saved; }
+
+  private checkCurrent() {
+    if (!this.isCurrent()) throw new Error('连接已更改，已停止保存。');
+  }
+
+  private async readLibrary(): Promise<ProjectSummary[]> {
     try {
       const document = await this.client.storage.readJson('production/library.json');
       if (!Array.isArray(document.value) || document.value.some((entry) => !entry || typeof entry !== 'object' || !('id' in entry) || typeof entry.id !== 'string' || !('title' in entry) || typeof entry.title !== 'string')) {
         throw new Error('项目列表无法读取，未覆盖原有内容。');
       }
-      this.library = document.value as ProjectSummary[];
-    } catch (error) { if (!notFound(error)) throw error; }
-    return this.library;
+      return document.value as ProjectSummary[];
+    } catch (error) { if (!notFound(error)) throw error; return []; }
+  }
+
+  private checkSummary(library: ProjectSummary[], id: string) {
+    const entry = library.find(item => item.id === id);
+    const saved = this.saved?.project.id === id ? this.saved : undefined;
+    if (saved ? !entry || entry.updatedAt !== saved.updatedAt : entry) throw new ProjectConflictError();
+  }
+
+  async list(): Promise<ProjectSummary[]> {
+    this.library = undefined;
+    const library = await this.readLibrary();
+    this.checkCurrent();
+    if (this.saved) this.checkSummary(library, this.saved.project.id);
+    this.library = library;
+    return library;
+  }
+
+  // Only accept the project once its assets and output have also loaded.
+  opened(project: ProductionProject) {
+    this.checkCurrent();
+    const summary = this.library?.find(item => item.id === project.id);
+    this.saved = summary ? { project: serializeProject(project), updatedAt: summary.updatedAt } : undefined;
+  }
+
+  changed(project: ProductionProject) {
+    return !this.saved || documentKey(project) !== documentKey(this.saved.project);
   }
 
   async load(id: string): Promise<ProductionProject> {
@@ -110,7 +157,6 @@ export class ProductionProjectStore {
       || typeof project.pendingRender.targetRef !== 'string' || !project.pendingRender.targetRef || project.pendingRender.targetRef.length > 1024
       || typeof project.pendingRender.inputKey !== 'string' || project.pendingRender.inputKey.length > 512 * 1024
       || typeof project.pendingRender.subtitlesApplied !== 'boolean')) throw new Error('未确认的合成记录不完整，未覆盖原项目。');
-    this.savedCheckpoints.set(id, structuredClone(project.checkpoints));
     // One imported file can be used by multiple scenes and the soundtrack.
     const loaded = new Map<string, Uint8Array>();
     const restore = async (media: { relativePath: string; bytes: Uint8Array }) => {
@@ -132,23 +178,42 @@ export class ProductionProjectStore {
     return project;
   }
 
-  save(project: ProductionProject): Promise<void> {
+  save(project: ProductionProject): Promise<ProjectSummary[]> {
+    if (!this.library) return Promise.reject(new Error('项目库尚未读取，已停止保存。'));
     const snapshot = serializeProject(project);
     const save = this.writes.then(async () => {
-      for (const previous of Object.values(this.savedCheckpoints.get(project.id) || {})) {
+      this.checkCurrent();
+      if (!this.library) throw new Error('项目库尚未读取，已停止保存。');
+      if (!this.changed(snapshot)) return this.library;
+      const previousProject = this.saved?.project.id === project.id ? this.saved.project : undefined;
+      const library = await this.readLibrary();
+      this.checkSummary(library, project.id);
+      const path = 'production/projects/' + project.id + '.json';
+      if (previousProject) {
+        const { value } = await this.client.storage.readJson(path);
+        if (documentKey(value) !== documentKey(previousProject)) throw new ProjectConflictError();
+      }
+      for (const previous of Object.values(previousProject?.checkpoints || {})) {
         if (previous.status !== 'in_progress' && previous.timestamp !== snapshot.checkpoints[previous.stage]?.timestamp) {
           const stamp = previous.timestamp.replace(/[^A-Za-z0-9]/g, '');
+          this.checkCurrent();
           await this.client.storage.writeJson('production/history/' + project.id + '/checkpoint_' + previous.stage + '_' + stamp + '.json', JSON.parse(JSON.stringify(previous)));
         }
       }
-      await this.client.storage.writeJson('production/projects/' + project.id + '.json', snapshot);
-      this.savedCheckpoints.set(project.id, snapshot.checkpoints);
+      this.checkCurrent();
+      await this.client.storage.writeJson(path, snapshot);
       const summary = summarizeProject(project);
-      const library = [summary, ...this.library.filter((entry) => entry.id !== project.id)];
-      await this.client.storage.writeJson('production/library.json', library);
-      this.library = library;
+      const latest = await this.readLibrary();
+      this.checkSummary(latest, project.id);
+      const next = [summary, ...latest.filter((entry) => entry.id !== project.id)];
+      this.checkCurrent();
+      await this.client.storage.writeJson('production/library.json', next);
+      this.checkCurrent();
+      this.saved = { project: snapshot, updatedAt: summary.updatedAt };
+      this.library = next;
+      return next;
     });
-    this.writes = save.catch(() => undefined);
+    this.writes = save.then(() => undefined, () => undefined);
     return save;
   }
 

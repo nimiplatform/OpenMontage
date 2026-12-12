@@ -69,6 +69,7 @@ export function resolveDesktopShellState(
     snapshot.pendingRevocation
     || isRevocationIssue(snapshot.issue)
     || snapshot.identity.status !== 'signed-in'
+    || snapshot.identity.signal.aborted
     || snapshot.runtime.status !== 'connected'
   ) {
     return EMPTY_DESKTOP_SHELL_STATE;
@@ -81,6 +82,14 @@ export function resolveDesktopShellState(
     return previous;
   }
   return { scope, viewKey: scope.viewKey };
+}
+
+function androidViewKey(identity: string, scope: NimiAppScope) {
+  const client = scope.client as NimiAppScope['client'] & {
+    primary?: { bindingId?: string };
+    sourceRevision?: number | string;
+  };
+  return JSON.stringify([identity, client.primary?.bindingId, client.sourceRevision]);
 }
 
 export function resolveRemoteShellState(
@@ -108,13 +117,14 @@ export function resolveRemoteShellState(
     snapshot.pendingRevocation
     || isRevocationIssue(snapshot.issue)
     || snapshot.identity.status !== 'signed-in'
+    || snapshot.identity.signal.aborted
   ) {
     return EMPTY_REMOTE_SHELL_STATE;
   }
+  const identity = JSON.stringify([snapshot.identity.viewKey, snapshot.identity.user?.accountId]);
   if (snapshot.runtime.status === 'connected') {
-    const scope = shell.scope ?? snapshot.runtime.scope;
-    const viewKey = snapshot.webView?.viewKey
-      ?? (kind === 'android' ? snapshot.identity.viewKey : scope.viewKey);
+    const scope = snapshot.runtime.scope;
+    const viewKey = kind === 'android' ? androidViewKey(identity, scope) : snapshot.webView?.viewKey ?? scope.viewKey;
     if (previous.scope === scope && previous.connected && previous.viewKey === viewKey) {
       return previous;
     }
@@ -134,7 +144,7 @@ export function resolveRemoteShellState(
   if (
     snapshot.runtime.status !== 'unavailable'
     && previous.scope !== null
-    && previous.viewKey === snapshot.identity.viewKey
+    && previous.viewKey === androidViewKey(identity, previous.scope)
   ) {
     if (!previous.connected) return previous;
     return { scope: previous.scope, connected: false, viewKey: previous.viewKey };

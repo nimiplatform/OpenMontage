@@ -12,7 +12,37 @@ export const CAPABILITY_SLOT_IDS: Readonly<Record<string, OpenMontageSlotId>> = 
   'video.generate': 'video',
   'music.generate': 'music',
 };
-export type ApprovedSlotRevisions = Readonly<Partial<Record<OpenMontageSlotId, string>>>;
+type LocalRevision = {
+  expectedRevision: string;
+  expectedLocalLoadoutRef: string;
+  expectedLocalLoadoutRevision: string;
+};
+export type SlotRevision = string | LocalRevision;
+export type ApprovedSlotRevisions = Readonly<Partial<Record<OpenMontageSlotId, SlotRevision>>>;
+export const slotNames = { main: '文字', image: '配图', narration: '旁白', transcribe: '转写', video: '视频', music: '配乐' };
+
+function captureRevision(slotId: OpenMontageSlotId, snapshot: NimiAIConfigSnapshot): SlotRevision {
+  const item = snapshot.effectiveSelections.find(entry => CAPABILITY_SLOT_IDS[entry.capabilityContract] === slotId);
+  if (item?.resource?.oneofKind !== 'local' || !item.localLoadoutRevision) return snapshot.revision;
+  return {
+    expectedRevision: snapshot.revision,
+    expectedLocalLoadoutRef: item.resource.local.loadoutRef,
+    expectedLocalLoadoutRevision: item.localLoadoutRevision,
+  };
+}
+
+export function sameRevision(a?: SlotRevision, b?: SlotRevision) {
+  if (!a || !b) return false;
+  if (typeof a === 'string' || typeof b === 'string') return a === b;
+  return a.expectedRevision === b.expectedRevision
+    && a.expectedLocalLoadoutRef === b.expectedLocalLoadoutRef
+    && a.expectedLocalLoadoutRevision === b.expectedLocalLoadoutRevision;
+}
+
+export function approvedSelection(slotId: OpenMontageSlotId, revision?: SlotRevision) {
+  if (!revision) throw new ConfigurationChangedError('请先确认' + slotNames[slotId] + '模型。');
+  return typeof revision === 'string' ? { slotId, expectedRevision: revision } : { slotId, ...revision };
+}
 export type OpenMontageAIConfig = {
   readonly revision: string;
   readonly slotRevisions: ApprovedSlotRevisions;
@@ -30,7 +60,11 @@ export function parseSlotRevisions(value: unknown): ApprovedSlotRevisions | null
     if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) return null;
     const revisions = Object.entries(decoded);
     if (!revisions.length || revisions.some(([key, revision]) =>
-      !OPENMONTAGE_AI_SLOTS.includes(key as OpenMontageSlotId) || typeof revision !== 'string' || !revision,
+      !OPENMONTAGE_AI_SLOTS.includes(key as OpenMontageSlotId) ||
+      !(typeof revision === 'string' ? revision : revision && typeof revision === 'object'
+        && Object.keys(revision).length === 3
+        && ['expectedRevision', 'expectedLocalLoadoutRef', 'expectedLocalLoadoutRevision'].every(name =>
+          typeof Reflect.get(revision, name) === 'string' && Reflect.get(revision, name))),
     )) return null;
     return decoded;
   } catch {
@@ -39,36 +73,38 @@ export function parseSlotRevisions(value: unknown): ApprovedSlotRevisions | null
 }
 
 // The shell announces slots individually. A change during a group read needs one fresh read.
-export function createSlotConfigRefresh(read: () => Promise<void>): () => Promise<void> {
+export function createSlotConfigRefresh(read: (slots: readonly OpenMontageSlotId[]) => Promise<void>): (slotId?: OpenMontageSlotId) => Promise<void> {
   let active: Promise<void> | undefined;
-  let requested = false;
+  const requested = new Set<OpenMontageSlotId>();
 
   async function run() {
     try {
       do {
-        requested = false;
-        await read();
-      } while (requested);
+        const slots = [...requested];
+        requested.clear();
+        await read(slots);
+      } while (requested.size);
     } finally {
       active = undefined;
     }
   }
 
-  return () => {
-    requested = true;
+  return slotId => {
+    if (slotId) requested.add(slotId);
+    else OPENMONTAGE_AI_SLOTS.forEach(slot => requested.add(slot));
     if (!active) active = run();
     return active;
   };
 }
 
-export async function readAllSlotConfigs(client: NimiAppRuntimeClient): Promise<OpenMontageAIConfig> {
+export async function readAllSlotConfigs(client: NimiAppRuntimeClient, slots = OPENMONTAGE_AI_SLOTS): Promise<OpenMontageAIConfig> {
   const results = await Promise.allSettled(
-    OPENMONTAGE_AI_SLOTS.map(async slotId => [slotId, await client.aiConfig.get({ slotId })] as const),
+    slots.map(async slotId => [slotId, await client.aiConfig.get({ slotId })] as const),
   );
   const entries = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
   if (!entries.length) throw new Error('暂时无法读取模型，请检查侧边的 Nimi 按钮。');
   const slotRevisions: ApprovedSlotRevisions = Object.fromEntries(
-    entries.map(([slotId, snapshot]) => [slotId, snapshot.revision]),
+    entries.map(([slotId, snapshot]) => [slotId, captureRevision(slotId, snapshot)]),
   );
   return {
     revision: formatSlotRevisions(slotRevisions),
@@ -76,6 +112,20 @@ export async function readAllSlotConfigs(client: NimiAppRuntimeClient): Promise<
     effectiveSelections: entries.flatMap(([slotId, snapshot]) =>
       snapshot.effectiveSelections.filter(item => CAPABILITY_SLOT_IDS[item.capabilityContract] === slotId),
     ),
+  };
+}
+
+export function replaceSlotConfigs(current: OpenMontageAIConfig | null, slots: readonly OpenMontageSlotId[], next?: OpenMontageAIConfig): OpenMontageAIConfig {
+  const slotRevisions = { ...current?.slotRevisions };
+  for (const slot of slots) delete slotRevisions[slot];
+  Object.assign(slotRevisions, next?.slotRevisions);
+  return {
+    revision: formatSlotRevisions(slotRevisions),
+    slotRevisions,
+    effectiveSelections: [
+      ...(current?.effectiveSelections || []).filter(item => !slots.includes(CAPABILITY_SLOT_IDS[item.capabilityContract])),
+      ...(next?.effectiveSelections || []),
+    ],
   };
 }
 
@@ -130,6 +180,24 @@ export async function measureMediaDuration(media: { bytes: Uint8Array; mimeType:
   } finally { player.removeAttribute('src'); player.load(); URL.revokeObjectURL(url); }
 }
 
+type NarrationVoice = { type: 'preset'; id: string } | null;
+
+export function narrationVoice(voices: readonly { voiceId: string }[], voiceId: string): NarrationVoice | undefined {
+  if (!voiceId) return voices.length ? undefined : null;
+  return voices.some(voice => voice.voiceId === voiceId) ? { type: 'preset', id: voiceId } : undefined;
+}
+
+export async function confirmNarrationVoice(
+  client: NimiAppRuntimeClient, required: readonly string[], voiceId: string,
+): Promise<NarrationVoice> {
+  if (!required.includes('audio.synthesize')) return null;
+  const options = await client.aiConfig.listOptions({ kind: 'preset-voices', slotId: 'narration' });
+  if (options.kind !== 'preset-voices') throw new Error('音色列表格式不正确。');
+  const voice = narrationVoice(options.options, voiceId);
+  if (voice === undefined) throw new Error('请先选择当前配音模型可用的音色，或清除已失效的音色。');
+  return voice;
+}
+
 export function pendingMediaCapabilities(
   scenes: readonly StoryScene[],
   assets: readonly SceneGeneration[],
@@ -139,8 +207,8 @@ export function pendingMediaCapabilities(
   const pending = new Set<string>();
   for (const [i, scene] of scenes.entries()) {
     const visual = scene.visualKind === 'video' ? 'video' : 'image';
-    if (!scene.sourceAssetId && !assets[i]?.[visual]) pending.add(visual + '.generate');
-    if (narration && scene.narration.trim() && !assets[i]?.narration) pending.add('audio.synthesize');
+    if (!scene.sourceAssetId && !assets[i]?.[visual] && !assets[i]?.[visual === 'video' ? 'videoJobId' : 'imageJobId']) pending.add(visual + '.generate');
+    if (narration && scene.narration.trim() && !assets[i]?.narration && !assets[i]?.narrationJobId) pending.add('audio.synthesize');
   }
   if (generateMusic) pending.add('music.generate');
   return [...pending];
@@ -155,11 +223,11 @@ export async function assertConfiguration(
   await Promise.all(required.map(async cap => {
     const slotId = CAPABILITY_SLOT_IDS[cap];
     if (!slotId) throw new Error('未声明的能力：' + cap);
-    const name = { main: '文字', image: '配图', narration: '旁白', transcribe: '转写', video: '视频', music: '配乐' }[slotId];
+    const name = slotNames[slotId];
     const expected = approvedRevisions[slotId];
     if (!expected) throw new ConfigurationChangedError('缺少' + name + '模型。请用侧边的 Nimi 按钮选择模型后再确认方案。');
     const snapshot = await client.aiConfig.get({ slotId });
-    if (snapshot.revision !== expected) throw new ConfigurationChangedError(name + '模型已更改，请重新确认方案。已完成的素材会保留。');
+    if (!sameRevision(captureRevision(slotId, snapshot), expected)) throw new ConfigurationChangedError(name + '模型已更改，请重新确认方案。已完成的素材会保留。');
     if (!snapshot.effectiveSelections.some(item => item.capabilityContract === cap && item.state === 'ready')) {
       throw new Error(name + '模型尚未就绪。请用侧边的 Nimi 按钮检查设置。');
     }
@@ -193,10 +261,10 @@ export async function generateSceneMedia(input: {
   kind: MediaKind;
   referenceArtifactId?: string;
   music?: ReturnType<typeof musicRequest>;
-  voiceId: string;
+  voiceRef: NarrationVoice;
   projectId: string;
   existing: SceneGeneration;
-  approvedRevision: string | undefined;
+  approvedRevision: SlotRevision | undefined;
   stopped: () => boolean;
   onChange: (change: Partial<SceneGeneration>) => Promise<void>;
   onJob: (jobId: string | null) => void;
@@ -210,7 +278,11 @@ export async function generateSceneMedia(input: {
   const slotId = ({ image: 'image', video: 'video', narration: 'narration', music: 'music' } as const)[kind];
   const jobKey = ({ image: 'imageJobId', video: 'videoJobId', narration: 'narrationJobId', music: 'musicJobId' } as const)[kind];
   let job = existing[jobKey] ? (await client.ai.scenarioJobs.get(existing[jobKey]!)).job : null;
-  if (!job || ['failed', 'canceled', 'timeout'].includes(job.status)) {
+  if (job && ['failed', 'canceled', 'timeout'].includes(job.status)) {
+    await onChange({ [jobKey]: undefined });
+    throw new Error('原任务已结束且没有结果。如需重新生成，请确认当前模型后重试。');
+  }
+  if (!job) {
     if (input.stopped()) throw new Error('已停止继续生成。');
     if (kind === 'music' && !input.music) throw new Error('请先确认配乐要求。');
     const spec: NimiLocalAppScenarioJobSpec = kind === 'image'
@@ -236,7 +308,7 @@ export async function generateSceneMedia(input: {
           ? { type: 'music-generate', prompt: scene.imagePrompt, ...input.music! }
           // As with source images, use the configured model's native output.
           // Storage and composition consume the artifact's actual MIME type.
-          : { type: 'speech-synthesize', text: scene.narration, language: '', audioFormat: '', emotion: '', voiceRef: input.voiceId ? { type: 'preset', id: input.voiceId } : null, timingMode: 'none', voiceRenderHints: null };
+          : { type: 'speech-synthesize', text: scene.narration, language: '', audioFormat: '', emotion: '', voiceRef: input.voiceRef, timingMode: 'none', voiceRenderHints: null };
     // Persist uncertainty before submitting: a lost response must not silently cause a second paid job.
     await onChange({ pendingSubmission: kind });
     try {
@@ -247,7 +319,7 @@ export async function generateSceneMedia(input: {
       throw error;
     }
     try {
-      job = (await client.ai.scenarioJobs.submit(spec, { selection: { slotId, expectedRevision: input.approvedRevision } })).job;
+      job = (await client.ai.scenarioJobs.submit(spec, { selection: approvedSelection(slotId, input.approvedRevision) })).job;
     } catch (cause) {
       // These exact input rejections happen before the owner creates a Job.
       // Transport loss and output/projection failures remain uncertain.

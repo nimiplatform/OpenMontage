@@ -6,7 +6,7 @@ import { SubtitleEditor } from './subtitle-editor.js';
 import { useMontagePlatform } from './platform.js';
 import { readAsset, projectTitle, type ProjectSummary } from './project-store.js';
 import { useMediaUrl, useProductionController } from './use-production.js';
-import type { SceneGeneration, SourceMedia } from './generation.js';
+import { slotNames, type SceneGeneration, type SourceMedia } from './generation.js';
 import './backlot-workspace.css';
 import { nextPipelineStage, pipelineNames, stageNames } from './pipeline-workflow.js';
 
@@ -114,10 +114,31 @@ function RecordingBrief({ c, onPrepared }: { c: Controller; onPrepared: (view: '
   </section>;
 }
 
+function NarrationVoice({ c }: { c: Controller }) {
+  const saved = c.project.voiceId;
+  const missing = saved && !c.voices.some(voice => voice.voiceId === saved);
+  return <div><label>旁白音色
+    <select aria-label="旁白音色" value={saved} disabled={c.locked || (!c.voices.length && !c.unavailableVoice)}
+      onChange={event => c.chooseVoice(event.target.value)}>
+      {missing && <option disabled value={saved}>{c.unavailableVoice ? '原音色不可用' : '原音色'}：{saved}</option>}
+      <option value="">{!c.voicesLoaded ? '音色尚未就绪' : c.voices.length ? '选择音色' : '模型默认音色'}</option>
+      {c.voices.map(voice => <option value={voice.voiceId} key={voice.voiceId}>{voice.name}</option>)}
+    </select></label>
+    {c.unavailableVoice && !c.voices.length && <button type="button" className="bl-button" disabled={c.locked}
+      onClick={() => c.chooseVoice('')}>清除原音色，使用模型默认音色</button>}
+  </div>;
+}
+
+function MissingMediaModels({ c }: { c: Controller }) {
+  return <div className="bl-actions">{c.missingSlots.map(slotId =>
+    <button key={slotId} className="bl-button" onClick={() => c.openModel(slotId)}>选择{slotNames[slotId]}模型</button>
+  )}</div>;
+}
+
 function Brief({ c, onPrepared }: { c: Controller; onPrepared: (view: 'board' | 'assets') => void }) {
   if (c.talkingHead) return <RecordingBrief c={c} onPrepared={onPrepared} />;
   const canDraft = c.loaded && !c.locked && Boolean(c.project.material.trim());
-  const needsText = c.displayedConfig && !c.displayedConfig.effectiveSelections.some(
+  const needsText = !c.displayedConfig?.effectiveSelections.some(
     item => item.capabilityContract === 'text.generate' && item.state === 'ready',
   );
   return <section className="bl-brief panel" aria-label="制作材料">
@@ -126,7 +147,7 @@ function Brief({ c, onPrepared }: { c: Controller; onPrepared: (view: 'board' | 
       <label htmlFor="production-material">旁白或创作要求</label><textarea id="production-material" rows={8} value={c.project.material} disabled={!c.loaded || c.editingLocked} maxLength={12000} onChange={(event) => c.updateProject({ material: event.target.value, needsConfirmation: true })} placeholder="描述这次作品的主题、观众、已有材料和希望保留的画面或声音。" />
       <div className="bl-fields"><label>目标时长（秒）{c.originalWorkflow ? <input aria-label="目标时长" type="number" min={1} value={c.project.duration} disabled={c.locked} onChange={(e) => c.updateProject({ duration: Number(e.target.value), needsConfirmation: true })} /> : <select aria-label="目标时长" value={c.project.duration} disabled={c.locked} onChange={(e) => c.updateProject({ duration: Number(e.target.value), needsConfirmation: true })}>{[30, 45, 60].map((value) => <option key={value} value={value}>{value} 秒</option>)}</select>}</label>
       <label>场景安排{c.originalWorkflow ? <input aria-label="场景安排" type="number" min={1} placeholder="根据内容安排" value={c.project.sceneCount || ""} disabled={c.locked} onChange={(e) => c.updateProject({ sceneCount: Number(e.target.value) || undefined, needsConfirmation: true })} /> : <select aria-label="场景安排" value={c.project.sceneCount || ''} disabled={c.locked} onChange={(e) => c.updateProject({ sceneCount: Number(e.target.value) || undefined, needsConfirmation: true })}><option value="">根据内容安排</option>{Array.from({ length: 12 }, (_, index) => <option key={index} value={index + 1}>{index + 1} 个场景</option>)}</select>}</label>
-      {c.project.narrationEnabled !== false && <label>旁白音色<select aria-label="旁白音色" value={c.project.voiceId} disabled={c.locked || !c.voices.length} onChange={(e) => c.chooseVoice(e.target.value)}><option value="">{c.voices.length ? "选择音色" : "模型默认音色"}</option>{c.voices.map((voice) => <option value={voice.voiceId} key={voice.voiceId}>{voice.name}</option>)}</select></label>}</div>
+      {c.project.narrationEnabled !== false && <NarrationVoice c={c} />}</div>
       {c.originalWorkflow && <>
         <div className="bl-fields"><label>生成画面形式<select aria-label="生成画面形式" value={c.project.visualMode || 'mixed'} disabled={c.locked} onChange={(e) => c.updateProject({ visualMode: e.target.value as 'image' | 'video' | 'mixed', needsConfirmation: true })}><option value="mixed">视频与配图混合</option><option value="video">生成视频</option><option value="image">生成配图</option></select></label><label>生成视频单段时长（秒）<input aria-label="视频片段时长" type="number" min={1} value={c.project.clipDurationSeconds || 5} disabled={c.locked} onChange={(e) => c.updateProject({ clipDurationSeconds: Number(e.target.value), needsConfirmation: true })} /></label></div>
         <label className="bl-check"><input type="checkbox" checked={c.project.narrationEnabled !== false} disabled={c.locked} onChange={(e) => c.updateProject({ narrationEnabled: e.target.checked, needsConfirmation: true })} />生成旁白</label>
@@ -135,13 +156,13 @@ function Brief({ c, onPrepared }: { c: Controller; onPrepared: (view: 'board' | 
         <section className="bl-source-input"><h3>已有素材</h3><p className="bl-muted">可截取音视频片段转写。规划分镜时会使用转写文字、文件信息和你的说明。</p><label className="bl-button">导入图片、视频或音频<input type="file" aria-label="导入源素材" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,audio/mpeg,audio/wav" multiple disabled={c.locked} onChange={(e) => { const files = [...(e.target.files || [])]; void (async () => { for (const file of files) await c.importSource(file); })(); e.target.value = ''; }} /></label>{c.project.sources?.map((source) => source.mimeType.startsWith("video/") || source.mimeType.startsWith("audio/") ? <SourceTranscriptionCard key={source.id} source={source} c={c} /> : <div className="bl-source-row" key={source.id}><span>{source.name}</span><span className="bl-muted">{source.durationSeconds ? duration(source.durationSeconds) : source.width && source.height ? source.width + ' × ' + source.height : source.mimeType}</span></div>)}</section>
         {c.project.sources?.some((source) => source.mimeType.startsWith('image/')) && <label>视频首帧参考<select aria-label="视频首帧参考" value={c.project.referenceImageId || ''} disabled={c.locked} onChange={(e) => c.updateProject({ referenceImageId: e.target.value || undefined, needsConfirmation: true })}><option value="">不使用，按文字生成视频</option>{c.project.sources.filter((source) => source.mimeType.startsWith('image/')).map((source) => <option value={source.id} key={source.id}>{source.name}</option>)}</select></label>}
       </>}
-      {needsText && <p className="bl-muted">需要生成剧本时，请用侧边的 Nimi 按钮选择文字模型。</p>}
+      {needsText && <button className="bl-button" onClick={() => c.openModel('main')}>选择文字模型</button>}
       {c.voiceError && !c.voiceReady && c.project.narrationEnabled !== false && (
-        <p className="bl-error" role="alert">未能读取配音设置。<button className="bl-button" onClick={() => void c.refreshVoices()}>重新读取</button></p>
+        <p className="bl-error" role="alert">未能读取配音设置。<button className="bl-button" onClick={() => void c.refreshVoices('narration')}>重新读取</button></p>
       )}
       <p className="bl-muted">成片为横向 720p。生成素材可能收费，提交前可以先检查分镜。</p>
       <div className="bl-actions">
-        <button className="bl-primary" disabled={!canDraft || (c.originalWorkflow && !c.pipeline)}
+        <button className="bl-primary" disabled={!canDraft || needsText || (c.originalWorkflow && !c.pipeline)}
           onClick={async () => {
             if (c.project.storyboard && !window.confirm('重新准备方案会替换当前分镜和已生成的素材。继续吗？')) return;
             if (await c.prepare()) onPrepared('board');
@@ -222,8 +243,12 @@ export function BacklotWorkspace() {
   return <main className="backlot-app"><style>{backlotStyles}</style><div className="wrap">
     <header className="slate"><Clapperboard size={30} className="bl-brand-icon" aria-hidden="true" /><div><a className="bl-wordmark" href="#library" onClick={(event) => { event.preventDefault(); setView('library'); }}>OpenMontage / Backlot</a><h1>{view === 'library' ? '项目库' : view === 'pipelines' ? '选择制作流程' : projectTitle(c.project)}</h1></div>{view !== 'library' && <span className="chip">{pipelineNames[c.project.pipelineId] || c.project.pipelineId} · {scenes.length ? scenes.length + ' 场景' : '待规划'}</span>}<div className="spacer" />{(c.busy || c.pendingRender) && <span className="live"><span className="dot" />{c.busy ? '制作中' : '等待合成结果'}</span>}{view !== 'library' && <button className="bl-button" onClick={() => setView('library')}><ArrowLeft size={16} />项目库</button>}</header>
     <RenderRecovery c={c} />
+    {(c.loadError || c.conflict) && <button className="bl-button" disabled={!c.connected || !!c.busy}
+      onClick={() => { c.reloadLibrary(); if (c.conflict) setView('library'); }}>
+      {c.conflict ? '放弃本地草稿并重新读取项目库' : '重新读取项目库'}
+    </button>}
     {(c.error || c.saveError) && <div className="bl-error" role="alert">{c.error}{c.saveError && <p>项目未保存：{c.saveError}</p>}</div>}
-    {view === 'pipelines' ? <PipelineChooser c={c} onChoose={(pipelineId) => void open('', pipelineId)} /> : view === 'library' ? <section aria-label="项目库"><div className="bl-library-intro"><div><h2>最近的制作</h2></div><button className="bl-primary" disabled={!c.loaded || c.locked} onClick={() => setView('pipelines')}><Plus size={17} />新建制作</button></div>{!c.loaded ? <p className="hint">正在读取项目…</p> : c.library.length ? <div className="lib-grid">{c.library.map((entry) => <LibraryCard key={entry.id} entry={entry} stages={c.pipelines.find(item => item.id === entry.pipelineId)?.stages} disabled={!c.loaded || c.locked} onOpen={() => void open(entry.id)} />)}</div> : <div className="bl-empty"><Clapperboard size={48} /><h2>还没有项目</h2><p>新建制作，从已有旁白或一段拍摄素材开始。</p></div>}{c.busy && <div className="bl-run" role="status">{c.progress}<button onClick={() => setView('board')}>返回当前项目<ArrowRight size={16} /></button></div>}</section> : <>
+    {view === 'pipelines' ? <PipelineChooser c={c} onChoose={(pipelineId) => void open('', pipelineId)} /> : view === 'library' ? <section aria-label="项目库"><div className="bl-library-intro"><div><h2>最近的制作</h2></div><button className="bl-primary" disabled={!c.loaded || c.locked} onClick={() => setView('pipelines')}><Plus size={17} />新建制作</button></div>{!c.loaded ? (c.loadError || c.conflict ? null : <p className="hint">正在读取项目…</p>) : c.library.length ? <div className="lib-grid">{c.library.map((entry) => <LibraryCard key={entry.id} entry={entry} stages={c.pipelines.find(item => item.id === entry.pipelineId)?.stages} disabled={!c.loaded || c.locked} onOpen={() => void open(entry.id)} />)}</div> : <div className="bl-empty"><Clapperboard size={48} /><h2>还没有项目</h2><p>新建制作，从已有旁白或一段拍摄素材开始。</p></div>}{c.busy && <div className="bl-run" role="status">{c.progress}<button onClick={() => setView('board')}>返回当前项目<ArrowRight size={16} /></button></div>}</section> : <>
       <nav className="rail" aria-label="制作阶段">{stages.map((stage, index) => { const cp = c.project.checkpoints[stage.id]; const running = c.originalWorkflow ? c.workingStage === stage.id : ({ scene_plan: 'planning', assets: 'assets', compose: 'rendering' } as Record<string, string>)[stage.id] === c.busy; const cls = cp?.status === 'completed' ? 'done' : running ? 'active' : cp?.status === 'awaiting_human' ? 'await' : cp?.status === 'failed' ? 'failed' : ''; return <button key={stage.id} className={'stage ' + cls} onClick={() => { if (c.originalWorkflow) { setStageView(stage.id); setView('board'); } else setView(c.project.storyboard ? stage.view : 'brief'); }} aria-current={(c.originalWorkflow ? view !== 'brief' && view !== 'captions' && stage.id === viewedPipelineStage(c, view, stageView) : view === stage.view) ? 'step' : undefined}><span className="line" /><span className="node">{cp?.status === 'completed' ? <Check size={14} /> : index + 1}</span><span className="name">{stage.label}</span><span className="sub">{stageLabel(cp?.status, running, !!cp?.metadata?.scheduling_stopped_by_user)}</span></button>; })}</nav>
       <div className="bl-toolbar"><nav aria-label="项目区域">{([['board', '制作总览'], ['brief', '材料'], ['script', '剧本'], ['assets', '分镜与素材'], ['result', '成片'], ['captions', '字幕']] as const).map(([id, title]) => <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => { setStageView(null); setView(id); }} disabled={!c.originalWorkflow && !c.project.storyboard && !['brief', 'board'].includes(id)}>{title}</button>)}</nav><span aria-live="polite">{c.saveStatus}</span></div>
       {c.busy && <div className="bl-run" role="status"><span className="live"><span className="dot" />{c.progress}</span><button className="bl-button" onClick={() => void c.stop()}><Square size={13} />停止后续操作</button></div>}
@@ -265,8 +290,8 @@ function Approval({ c }: { c: Controller }) {
     <div>
       <h3>{c.needsConfirmation ? '确认分镜与素材' : '继续制作'}</h3>
       <p>{c.modelSummary}</p>
-      {!c.mediaModelsReady ? <p role="status">请点侧边的 Nimi 按钮，为缺少的素材选择可用模型。</p>
-        : !c.voiceReady ? <p className="bl-error">请在材料页检查旁白音色。</p>
+      {!c.mediaModelsReady ? <MissingMediaModels c={c} />
+        : !c.voiceReady ? <NarrationVoice c={c} />
         : <p className="bl-muted">{c.requiresGeneration ? '只生成缺少的素材。费用由所选服务收取，当前没有报价。' : '已有素材将直接用于合成。'}</p>}
     </div>
     <button className="bl-primary" disabled={!c.loaded || c.locked || !c.mediaModelsReady || !c.voiceReady}
@@ -364,8 +389,10 @@ function OriginalPipelineBoard({ c, view, stageView, onSelectStage, onDownload, 
   const [reviewed, setReviewed] = useState<boolean[]>([]);
   useEffect(() => { setEditing(false); setDraft(structuredClone(saved?.artifacts || {}) as Record<string, Record<string, unknown>>); setReviewed([]); }, [c.project.id, selected, saved?.timestamp]);
   if (!c.pipeline || !stage) return <p className="bl-error">{c.pipelineError || '正在读取制作流程…'}</p>;
-  const ready = c.pipeline.stages.slice(0, c.pipeline.stages.indexOf(stage)).every((item) => c.project.checkpoints[item.name]?.status === 'completed');
   const awaiting = saved?.status === 'awaiting_human';
+  const needsText = !c.talkingHead && !awaiting && ['idea', 'proposal', 'script', 'scene_plan', 'edit'].includes(stage.name)
+    && !c.displayedConfig?.effectiveSelections.some(item => item.capabilityContract === 'text.generate' && item.state === 'ready');
+  const ready = c.pipeline.stages.slice(0, c.pipeline.stages.indexOf(stage)).every((item) => c.project.checkpoints[item.name]?.status === 'completed');
   const saveRevision = async () => {
     if (saved?.status === 'completed' && !window.confirm('保存修订后，后续步骤需要重新确认。继续吗？')) return;
     if (await c.reviseOriginalArtifact(stage.name, draft)) setEditing(false);
@@ -391,6 +418,9 @@ function OriginalPipelineBoard({ c, view, stageView, onSelectStage, onDownload, 
       <div className="bl-approval"><div><h3>{editing ? '保存这次修订' : awaiting ? stage.name === 'compose' ? '检查成片后再交付' : '确认当前阶段' : saved?.status === 'completed' ? '这一阶段已完成' : '执行当前阶段'}</h3>{c.talkingHead
         ? <p className="bl-muted">{stage.name === 'edit' ? '确认后，会用校对稿按当前裁切和播放速度重新编排字幕。' : c.modelSummary}</p>
         : <>
+          {needsText && <button className="bl-button" onClick={() => c.openModel('main')}>选择文字模型</button>}
+          {['scene_plan', 'assets'].includes(stage.name) && !c.mediaModelsReady && <MissingMediaModels c={c} />}
+          {['scene_plan', 'assets'].includes(stage.name) && c.mediaModelsReady && !c.voiceReady && <NarrationVoice c={c} />}
           {confirmedModels && confirmedModels !== c.modelSummary && <p>当前选择：{c.modelSummary}</p>}
           <p className="bl-muted">调用云端服务可能收费，当前没有报价。</p>
         </>}{stage.name === 'compose' && awaiting && reviewItems.map((label, index) => <label className="bl-check" key={label}><input type="checkbox" checked={!!reviewed[index]} onChange={event => {
@@ -399,8 +429,8 @@ function OriginalPipelineBoard({ c, view, stageView, onSelectStage, onDownload, 
         }} />{label}</label>)}</div><div className="bl-actions">
         {editing ? <><button className="bl-primary" disabled={c.locked} onClick={() => void saveRevision()}>保存修订</button><button className="bl-button" disabled={c.locked} onClick={() => { setDraft(structuredClone(saved!.artifacts) as typeof draft); setEditing(false); }}>取消编辑</button></> : <>
           {saved && Object.keys(saved.artifacts).length > 0 && !(c.talkingHead && stage.name === 'scene_plan') && ['idea', 'script', 'scene_plan', 'edit'].includes(stage.name) && <button className="bl-button" disabled={c.locked} onClick={() => setEditing(true)}>修订内容</button>}
-          {awaiting ? <button className="bl-primary" disabled={c.locked || (stage.name === 'compose' && !reviewItems.every((_, index) => reviewed[index]))} onClick={approve}>{stage.name === 'publish' ? '确认并导出到项目' : '确认本阶段'}<Check size={16} /></button> : <button className="bl-primary" disabled={c.locked || !ready} onClick={run}>{saved?.status === 'completed' ? '重新执行此阶段' : saved ? '继续或重试此阶段' : '开始本阶段'}<ArrowRight size={16} /></button>}
-          {saved?.status === 'completed' && stage.name === 'scene_plan' && c.needsConfirmation && <button className="bl-primary" disabled={c.locked} onClick={approve}>重新确认分镜与配置</button>}
+          {awaiting ? <button className="bl-primary" disabled={c.locked || (stage.name === 'scene_plan' && !c.voiceReady) || (stage.name === 'compose' && !reviewItems.every((_, index) => reviewed[index]))} onClick={approve}>{stage.name === 'publish' ? '确认并导出到项目' : '确认本阶段'}<Check size={16} /></button> : <button className="bl-primary" disabled={c.locked || !ready || needsText || (stage.name === 'assets' && (!c.mediaModelsReady || !c.voiceReady))} onClick={run}>{saved?.status === 'completed' ? '重新执行此阶段' : saved ? '继续或重试此阶段' : '开始本阶段'}<ArrowRight size={16} /></button>}
+          {saved?.status === 'completed' && stage.name === 'scene_plan' && c.needsConfirmation && <button className="bl-primary" disabled={c.locked || !c.voiceReady} onClick={approve}>重新确认分镜与配置</button>}
           {saved?.status === 'completed' && next && <button className="bl-button" onClick={() => onSelectStage(next.name)}>进入{stageNames[next.name] || next.name}<ArrowRight size={16} /></button>}
         </>}
       </div></div>

@@ -4,7 +4,7 @@ Make a 720p video from your own footage, narration or notes. Review the shots, l
 
 ## Start a production
 
-Launch OpenMontage from Nimi Home and select **新建制作** in Backlot. The studio uses Simplified Chinese. Use the **Nimi button on the side** to choose models for the tasks you need.
+Launch OpenMontage from Nimi Home and select **新建制作** in Backlot. The studio uses Simplified Chinese. Open **Nimi Center** from the side of the studio to choose models. When a task needs a model, its selection button opens the corresponding setting directly.
 
 - **自备材料快速解说** creates an illustrated explainer. Enter a brief for a proposed script, or paste your own narration with blank lines between scenes. Add an image description to each scene. Approve the plan to generate missing images and speech. Review or redo individual assets before rendering.
 - **混合素材制作** combines imported pictures, video and audio with generated media. You can transcribe a source range, revise the text, set source trims and playback speed, and add music. For instrumental music, leave lyrics blank and select a model that supports it.

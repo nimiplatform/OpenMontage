@@ -86,10 +86,13 @@ test('project persistence keeps job references and submission uncertainty, exclu
 test('queued saves preserve accepted stage order and stop the caller on a failed write', async () => {
   const writes = [];
   let rejectNext = true;
-  const repository = new ProductionProjectStore({ storage: { writeJson: async (path, value) => {
+  const storage = projectStorage();
+  const repository = new ProductionProjectStore({ storage: { ...storage, writeJson: async (path, value) => {
     if (rejectNext) { rejectNext = false; throw new Error('storage unavailable'); }
     writes.push({ path, value });
+    await storage.writeJson(path, value);
   } } });
+  await repository.list();
   const initial = newProductionProject();
   await assert.rejects(repository.save(initial), /storage unavailable/);
   await Promise.all([repository.save({ ...initial, voiceId: 'first' }), repository.save({ ...initial, voiceId: 'second' })]);
@@ -132,4 +135,78 @@ test('the library identifies a camera draft without loading a recording, and ope
   assert.equal(opened.sources[0].bytes, opened.assets[0].source.bytes);
   assert.equal(opened.sources[0].bytes, opened.assets[1].source.bytes);
   assert.deepEqual(Array.from(opened.sources[0].bytes), [4, 5, 6]);
+});
+
+function projectStorage(...projects) {
+  const data = new Map([['production/library.json', projects.map(summarizeProject)]]);
+  for (const project of projects) data.set('production/projects/' + project.id + '.json', serializeProject(project));
+  return {
+    data, writes: [],
+    async readJson(path) { return { value: structuredClone(data.get(path)) }; },
+    async writeJson(path, value) { this.writes.push(path); data.set(path, structuredClone(value)); },
+  };
+}
+
+test('a slow or failed library read cannot authorize a save, including on reconnect', async () => {
+  const project = newProductionProject();
+  const storage = projectStorage(project, newProductionProject());
+  const first = new ProductionProjectStore({ storage });
+  await first.list();
+  first.opened(project);
+  const gate = Promise.withResolvers();
+  const reconnected = new ProductionProjectStore({ storage: { ...storage, readJson: () => gate.promise } }, first.baseline);
+  const pending = reconnected.list();
+  await assert.rejects(reconnected.save({ ...project, material: 'edit' }), /尚未读取/);
+  gate.reject(new Error('offline'));
+  await assert.rejects(pending, /offline/);
+  await assert.rejects(reconnected.save({ ...project, material: 'edit' }), /尚未读取/);
+  assert.deepEqual(storage.writes, []);
+});
+
+test('clean opens and reconnects do not write and edited drafts preserve other indexed projects', async () => {
+  const [first, other, newest] = Array.from({ length: 3 }, () => newProductionProject());
+  const storage = projectStorage(first, other);
+  const store = new ProductionProjectStore({ storage });
+  await store.list();
+  const project = await store.load(first.id);
+  store.opened(project);
+  await store.save(project);
+  const next = new ProductionProjectStore({ storage }, store.baseline);
+  await next.list();
+  await next.save({ ...project });
+  assert.deepEqual(storage.writes, []);
+  storage.data.get('production/library.json').unshift(summarizeProject(newest));
+  const library = await next.save({ ...project, material: 'edited' });
+  assert.deepEqual(library.map(item => item.id), [first.id, newest.id, other.id]);
+  assert.equal(library[0].title, 'edited');
+});
+
+test('a changed project or summary blocks a retained draft without overwriting either document', async () => {
+  const project = newProductionProject();
+  const storage = projectStorage(project);
+  const store = new ProductionProjectStore({ storage });
+  await store.list();
+  store.opened(project);
+  const next = new ProductionProjectStore({ storage }, store.baseline);
+  await next.list();
+  storage.data.get('production/projects/' + project.id + '.json').material = 'external edit';
+  await assert.rejects(next.save({ ...project, material: 'local' }), /其他位置/);
+  storage.data.get('production/library.json')[0].updatedAt = 'later';
+  await assert.rejects(next.list(), /其他位置/);
+  assert.deepEqual(storage.writes, []);
+});
+
+test('a superseded connection cannot finish its queued writes or replace the project index', async () => {
+  const project = newProductionProject();
+  const storage = projectStorage(project);
+  let active = true;
+  const store = new ProductionProjectStore({ storage: {
+    ...storage, async writeJson(path, value) { await storage.writeJson(path, value); active = false; },
+  } }, undefined, () => active);
+  await store.list();
+  store.opened(project);
+  const first = store.save({ ...project, material: 'edit' });
+  const second = store.save({ ...project, material: 'stale' });
+  await Promise.all([assert.rejects(first, /连接已更改/), assert.rejects(second, /连接已更改/)]);
+  assert.deepEqual(storage.writes, ['production/projects/' + project.id + '.json']);
 });
