@@ -1,5 +1,6 @@
 # 0.1.5 — Edit a talking-head video with its original audio
 
+- When a request times out, check its status and charges before submitting again. OpenMontage now distinguishes a cancellation from an unconfirmed result.
 - Select a range from an MP4 or WebM recording, review the transcript and adjust the cut and speed. Captions follow the original speech.
 - After a disconnection, reconnect to the same PC to retrieve the original render from your project.
 
