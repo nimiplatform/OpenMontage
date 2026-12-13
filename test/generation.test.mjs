@@ -29,6 +29,7 @@ const {
   pendingMediaCapabilities,
   OPENMONTAGE_AI_SLOTS,
   parseSlotRevisions,
+  planningError,
   readAllSlotConfigs,
 } = await import(pathToFileURL(path.join(testRoot, 'generation.mjs')));
 const { transcribeSource } = await import(pathToFileURL(path.join(testRoot, 'transcription.mjs')));
@@ -413,6 +414,50 @@ test('changing only a local loadout invalidates its approval while unrelated slo
   assert.equal(refreshed.effectiveSelections.length, 2);
 });
 
+test('planning distinguishes uncertain charges from a rejected input', () => {
+  assert.match(planningError({ reasonCode: 'ai-provider-timeout', actionHint: '' }).message, /核对调用记录和费用/);
+  assert.match(planningError({ reasonCode: 'interrupted', actionHint: 'confirm_outcome_and_charges_before_new_request' }).message, /避免重复提交/);
+  assert.match(planningError({ reasonCode: 'ai-input-invalid', actionHint: '' }).message, /检查输入.*ai-input-invalid/);
+});
+
+test('a rejected image keeps its receipt and tells the user how to review the model before retrying', async () => {
+  const existing = {};
+  const queries = [];
+  const client = {
+    aiConfig: { get: async () => ({ revision: '17', effectiveSelections: [{ capabilityContract: 'image.generate', state: 'ready' }] }) },
+    ai: { scenarioJobs: {
+      submit: async (_spec, options) => {
+        queries.push(options.selection.slotId);
+        return { job: { jobId: 'image-1', status: 'failed', reasonDetail: 'provider rejected request parameters' } };
+      },
+    } },
+  };
+  await assert.rejects(generateSceneMedia({
+    client, existing, scene: { imagePrompt: 'Paper boat' }, kind: 'image', approvedRevision: '17',
+    stopped: () => false, onChange: async change => Object.assign(existing, change), onJob: () => {}, onStatus: () => {},
+  }), /任务失败.*Nimi.*模型.*provider rejected request parameters/);
+  assert.deepEqual(queries, ['image']);
+  assert.equal(existing.imageJobId, 'image-1');
+  assert.equal(existing.pendingSubmission, undefined);
+});
+
+test('resuming a registered job reports cancellation or uncertainty without submitting again', async () => {
+  for (const [status, message] of [['canceled', /^任务已取消。$/], ['timeout', /核对原任务和费用/]]) {
+    const existing = { imageJobId: 'registered' };
+    const client = { ai: { scenarioJobs: {
+      get: async jobId => ({ job: { jobId, status: 'running' } }),
+      subscribe: async () => ({
+        async *[Symbol.asyncIterator]() { yield { job: { status, reasonDetail: 'internal reason' } }; },
+        cancel: async () => {},
+      }),
+    } } };
+    await assert.rejects(generateSceneMedia({
+      client, existing, kind: 'image', stopped: () => false, onJob: () => {}, onStatus: () => {},
+    }), error => message.test(error.message));
+    assert.equal(existing.imageJobId, 'registered');
+  }
+});
+
 test('retrieving submitted jobs needs no new approval and failed jobs are never resubmitted implicitly', async () => {
   const scene = { title: 'one', imagePrompt: 'sky', narration: 'Hello' };
   const existing = { imageJobId: 'original', narrationJobId: 'narration' };
@@ -421,7 +466,7 @@ test('retrieving submitted jobs needs no new approval and failed jobs are never 
   await assert.rejects(generateSceneMedia({
     client: { ai: { scenarioJobs: { get: async id => { calls.push(id); return { job: { status: 'failed' } }; } } } },
     existing, kind: 'image', scene, stopped: () => false, onChange: async change => Object.assign(existing, change),
-  }), /原任务/);
+  }), /原任务.*核对费用/);
   assert.deepEqual(calls, ['original']);
   assert.deepEqual(pendingMediaCapabilities([scene], [existing], true, false), ['image.generate']);
 });

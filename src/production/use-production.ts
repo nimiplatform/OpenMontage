@@ -6,7 +6,7 @@ import { renderInputKey, MediaOperationStateError } from './render-recovery.js';
 import {
   approvedSelection, assertConfiguration, sameRevision, OPENMONTAGE_AI_SLOTS, replaceSlotConfigs, type OpenMontageSlotId, CAPABILITY_SLOT_IDS, ConfigurationChangedError, createSlotConfigRefresh,
   confirmNarrationVoice, narrationVoice, generateSceneMedia, measureMediaDuration, musicRequest, parseSlotRevisions, pendingMediaCapabilities,
-  readAllSlotConfigs, type GeneratedMedia, type OpenMontageAIConfig, type SceneGeneration,
+  planningError, readAllSlotConfigs, type GeneratedMedia, type OpenMontageAIConfig, type SceneGeneration,
   type SourceMedia, type SourceTranscription,
 } from './generation.js';
 import { transcribeSource } from './transcription.js';
@@ -279,7 +279,7 @@ export function useProductionController() {
         for await (const event of stream) {
           if (event.type === 'delta') output += event.text;
           else if (event.type === 'completed') { completed = event.finishReason === 'stop'; traceId = event.traceId; }
-          else if (event.type === 'failed') throw new Error(event.reasonCode);
+          else if (event.type === 'failed') throw planningError(event);
         }
       } finally { textCancel.current = null; await stream.cancel(); }
       if (stopRequested.current) throw new Error('方案准备已停止，当前草稿未被替换。');
@@ -623,7 +623,7 @@ export function useProductionController() {
             if (stopRequested.current) { await stream.cancel(); throw new Error('已停止阶段准备。'); }
             if (event.type === 'delta') text += event.text;
             else if (event.type === 'completed') { complete = event.finishReason === 'stop'; traceId = event.traceId; }
-            else if (event.type === 'failed') throw new Error(event.reasonCode);
+            else if (event.type === 'failed') throw planningError(event);
           }
         } finally { textCancel.current = null; await stream.cancel(); }
         if (!complete) throw new Error('模型没有完整结束当前阶段，请重试。');

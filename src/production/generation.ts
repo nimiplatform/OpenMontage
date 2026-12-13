@@ -234,6 +234,13 @@ export async function assertConfiguration(
   }));
 }
 
+export function planningError({ reasonCode, actionHint }: { reasonCode: string; actionHint: string }): Error {
+  if (reasonCode === 'ai-provider-timeout' || actionHint === 'confirm_outcome_and_charges_before_new_request') {
+    return new Error('未能确认文字生成结果。请先在 Nimi 核对调用记录和费用，避免重复提交。');
+  }
+  return new Error('文字生成失败。请检查输入和所选模型。（' + reasonCode + '）');
+}
+
 function terminal(job: NimiLocalAppScenarioJob): boolean {
   return ['completed', 'failed', 'canceled', 'timeout'].includes(job.status);
 }
@@ -251,7 +258,14 @@ export async function completedJob(client: NimiAppRuntimeClient, job: NimiLocalA
     } finally { await stream.cancel(); }
   }
   if (!terminal(current)) current = (await client.ai.scenarioJobs.get(current.jobId)).job;
-  if (current.status !== 'completed') throw new Error(current.reasonDetail || current.reasonCode || '任务尚未确认完成：' + current.status);
+  if (current.status !== 'completed') {
+    if (current.status === 'canceled') throw new Error('任务已取消。');
+    const detail = current.reasonDetail || current.reasonCode;
+    const message = current.status === 'failed'
+      ? '任务失败。请检查输入和侧边 Nimi 中选择的模型，再决定是否重试。'
+      : '未能确认任务结果。请先核对原任务和费用，避免重复提交。';
+    throw new Error(detail ? message + '（' + detail + '）' : message);
+  }
   return current;
 }
 
@@ -280,7 +294,7 @@ export async function generateSceneMedia(input: {
   let job = existing[jobKey] ? (await client.ai.scenarioJobs.get(existing[jobKey]!)).job : null;
   if (job && ['failed', 'canceled', 'timeout'].includes(job.status)) {
     await onChange({ [jobKey]: undefined });
-    throw new Error('原任务已结束且没有结果。如需重新生成，请确认当前模型后重试。');
+    throw new Error('原任务已结束，未取到素材。请先核对费用和当前模型，再决定是否重新生成。');
   }
   if (!job) {
     if (input.stopped()) throw new Error('已停止继续生成。');
