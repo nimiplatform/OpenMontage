@@ -52,13 +52,9 @@ async function download(url, target, sha256) {
 
 async function extract(archive, destination, cwd) {
   await mkdir(destination, { recursive: true });
-  if (MACOS) {
-    await run('/usr/bin/tar', ['-xf', archive, '-C', destination], cwd);
-    return;
-  }
-  await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory($env:OPENMONTAGE_BUILD_ARCHIVE, $env:OPENMONTAGE_BUILD_DESTINATION)'], cwd, {
-    ...process.env, OPENMONTAGE_BUILD_ARCHIVE: archive, OPENMONTAGE_BUILD_DESTINATION: destination,
-  });
+  // Windows PowerShell's ZipFile fails on long paths in the bundled npm tree.
+  const tar = MACOS ? '/usr/bin/tar' : path.join(process.env.SystemRoot, 'System32', 'tar.exe');
+  await run(tar, ['-xf', archive, '-C', destination], cwd);
 }
 
 export async function prepareFFmpeg(appRoot) {
@@ -121,7 +117,9 @@ export async function prepareMediaRuntime(appRoot, resourcesDirectory) {
     await cp(ffmpeg, path.join(runtimeRoot, 'ffmpeg'), { recursive: true, filter: (source) => path.basename(source) !== 'ffplay.exe' });
     const python = path.join(pythonRoot, MACOS ? 'bin/python3' : 'python.exe');
     const node = path.join(nodeRoot, MACOS ? 'bin/node' : 'node.exe');
-    const sitePackages = path.join(pythonRoot, MACOS ? 'lib/python3.14/site-packages' : 'Lib/site-packages');
+    // The embedded Windows interpreter needs a short path for nested JSON Schema files.
+    const dependencyDir = MACOS ? 'lib/python3.14/site-packages' : 'pkg';
+    const sitePackages = path.join(pythonRoot, dependencyDir);
     const pipArchive = path.join(downloads, `pip-${PIP_VERSION}.zip`);
     await download('https://files.pythonhosted.org/packages/3f/06/3e4420302363fbb71be3c7f35ce042f54bfca330e3e66b3a2e3c4cca579f/pip-26.2.2-py3-none-any.whl', pipArchive, 'fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70');
     if (MACOS) {
@@ -130,7 +128,8 @@ export async function prepareMediaRuntime(appRoot, resourcesDirectory) {
       }
     }
     await extract(pipArchive, sitePackages, appRoot);
-    if (!MACOS) await writeFile(path.join(pythonRoot, 'python314._pth'), 'python314.zip\n.\nLib/site-packages\n../app\nimport site\n');
+    // Embedded Python ignores PYTHONNOUSERSITE. Keep its search path inside the package.
+    if (!MACOS) await writeFile(path.join(pythonRoot, 'python314._pth'), `python314.zip\n.\n${dependencyDir}\n../app\n`);
     const environment = { ...process.env, PATH: path.dirname(node) + path.delimiter + process.env.PATH, PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1' };
     await run(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-compile', '--no-warn-script-location', '--only-binary=:all:', '--target', sitePackages, '-r', path.join(appRoot, 'app_runtime/requirements-media.txt')], appRoot, environment);
 

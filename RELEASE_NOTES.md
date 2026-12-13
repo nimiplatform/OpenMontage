@@ -1,3 +1,8 @@
+# 0.1.5 — Edit a talking-head video with its original audio
+
+- Select a range from an MP4 or WebM recording, review the transcript and adjust the cut and speed. Captions follow the original speech.
+- After a disconnection, reconnect to the same PC to retrieve the original render from your project.
+
 # 0.1.4 — Bilingual storefront and fresh Desktop storage fix
 
 - Adds bilingual (English and Simplified Chinese) Nimi App storefront metadata, user introductions (`NIMI_APP.md`, `NIMI_APP.zh.md`), highlights, tags, and 16:9 Backlot studio cover and screenshots for Nimi Home and nimi.ai.
