@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { nimiAppVitePlugin } from '@nimiplatform/app-tools/vite';
 
+const localWeb = process.env.NIMI_WEB_LOCAL_DEV === '1';
+
 export default defineConfig(({ mode }) => ({
   base: './',
   cacheDir: 'node_modules/.vite-openmontage-web',
@@ -10,11 +12,13 @@ export default defineConfig(({ mode }) => ({
     outDir: 'dist-web',
     emptyOutDir: true,
   },
+  envDir: localWeb ? false : undefined,
+  optimizeDeps: { entries: ['src/main.web.tsx'] },
   plugins: [
     nimiAppVitePlugin({
       root: import.meta.dirname,
       credentialMode: 'same-origin-cookie',
-      env: { ...loadEnv(mode, import.meta.dirname, ''), ...process.env },
+      env: localWeb ? process.env : { ...loadEnv(mode, import.meta.dirname, ''), ...process.env },
       release: mode === 'web-release',
     }),
     react(),
