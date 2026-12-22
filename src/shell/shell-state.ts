@@ -1,6 +1,5 @@
 import type {
   NimiAppScope,
-  NimiAppSessionIssue,
   NimiAppSessionSnapshot,
   NimiScopeChangeReason,
   NimiShellElement,
@@ -13,15 +12,6 @@ export const NIMI_SHELL_LIFECYCLE_EVENTS = [
   'nimi:state-change',
   'nimi:revoked',
 ] as const;
-
-const REVOCATION_REASON_CODES = new Set([
-  'RUNTIME_CLIENT_SOURCE_PAUSED',
-  'RUNTIME_CLIENT_NOT_ADMITTED',
-  'SOURCE_NOT_ALLOWED',
-  'RUNTIME_CLIENT_CONTEXT_INVALID',
-  'PRIMARY_RUNTIME_BINDING_CHANGED',
-  'RUNTIME_CLIENT_SOURCE_CHANGED',
-]);
 
 const EXPLICIT_RETIRE_SCOPE_REASONS = new Set<NimiScopeChangeReason>([
   'manual-disconnect',
@@ -58,11 +48,7 @@ export const EMPTY_REMOTE_SHELL_STATE: RemoteShellState = Object.freeze({
   viewKey: null,
 });
 
-type ShellSnapshotSource = Pick<NimiShellElement, 'scope' | 'snapshot'>;
-
-function isRevocationIssue(issue: NimiAppSessionIssue | null | undefined): boolean {
-  return Boolean(issue?.reasonCode && REVOCATION_REASON_CODES.has(issue.reasonCode));
-}
+type ShellSnapshotSource = Pick<NimiShellElement, 'snapshot'>;
 
 function isExplicitRetireScopeReason(reason: NimiScopeChangeReason | undefined): boolean {
   return Boolean(reason && EXPLICIT_RETIRE_SCOPE_REASONS.has(reason));
@@ -83,32 +69,12 @@ export function resolveDesktopShellState(
   if (options.revoked || isExplicitRetireScopeReason(options.scopeChange?.reason)) {
     return EMPTY_DESKTOP_SHELL_STATE;
   }
-  const snapshot: NimiAppSessionSnapshot | undefined = shell.snapshot;
-  if (!snapshot) {
-    if (!shell.scope) return EMPTY_DESKTOP_SHELL_STATE;
-    if (previous.scope === shell.scope && previous.viewKey === shell.scope.viewKey) {
-      return previous;
-    }
-    return { scope: shell.scope, viewKey: shell.scope.viewKey };
-  }
-  if (
-    snapshot.pendingRevocation
-    || isRevocationIssue(snapshot.issue)
-    || isExplicitRuntimeDisconnect(snapshot.runtime)
-    || snapshot.identity.status !== 'signed-in'
-    || snapshot.identity.signal.aborted
-    || snapshot.runtime.status !== 'connected'
-  ) {
+  const { view, identity, revoked } = shell.snapshot;
+  if (revoked || !view?.scope || identity.status !== 'signed-in' || identity.signal.aborted) {
     return EMPTY_DESKTOP_SHELL_STATE;
   }
-  const scope = shell.scope ?? snapshot.runtime.scope;
-  if (!scope) {
-    return EMPTY_DESKTOP_SHELL_STATE;
-  }
-  if (previous.scope === scope && previous.viewKey === scope.viewKey) {
-    return previous;
-  }
-  return { scope, viewKey: scope.viewKey };
+  if (previous.scope === view.scope && previous.viewKey === view.viewKey) return previous;
+  return { scope: view.scope, viewKey: view.viewKey };
 }
 
 function androidViewKey(identity: string, scope: NimiAppScope) {
@@ -128,21 +94,9 @@ export function resolveRemoteShellState(
   if (options.revoked || isExplicitRetireScopeReason(options.scopeChange?.reason)) {
     return EMPTY_REMOTE_SHELL_STATE;
   }
-  const snapshot: NimiAppSessionSnapshot | undefined = shell.snapshot;
-  if (!snapshot) {
-    if (!shell.scope) return EMPTY_REMOTE_SHELL_STATE;
-    if (
-      previous.scope === shell.scope
-      && previous.connected
-      && previous.viewKey === shell.scope.viewKey
-    ) {
-      return previous;
-    }
-    return { scope: shell.scope, connected: true, viewKey: shell.scope.viewKey };
-  }
+  const { snapshot } = shell;
   if (
-    snapshot.pendingRevocation
-    || isRevocationIssue(snapshot.issue)
+    snapshot.revoked
     || isExplicitRuntimeDisconnect(snapshot.runtime)
     || snapshot.identity.status !== 'signed-in'
     || snapshot.identity.signal.aborted
@@ -153,9 +107,9 @@ export function resolveRemoteShellState(
     return EMPTY_REMOTE_SHELL_STATE;
   }
   const identity = JSON.stringify([snapshot.identity.viewKey, snapshot.identity.user?.accountId]);
-  if (snapshot.runtime.status === 'connected') {
-    const scope = snapshot.runtime.scope;
-    const viewKey = kind === 'android' ? androidViewKey(identity, scope) : snapshot.webView?.viewKey ?? scope.viewKey;
+  if (snapshot.view?.scope) {
+    const scope = snapshot.view.scope;
+    const viewKey = kind === 'android' ? androidViewKey(identity, scope) : snapshot.view.viewKey;
     if (previous.scope === scope && previous.connected && previous.viewKey === viewKey) {
       return previous;
     }
@@ -163,9 +117,9 @@ export function resolveRemoteShellState(
   }
   if (kind === 'web') {
     if (
-      snapshot.webView !== null
+      snapshot.view !== null
       && previous.scope !== null
-      && previous.viewKey === snapshot.webView.viewKey
+      && previous.viewKey === snapshot.view.viewKey
     ) {
       if (!previous.connected) return previous;
       return { scope: previous.scope, connected: false, viewKey: previous.viewKey };

@@ -1,3 +1,7 @@
+# 0.1.6
+
+- The editor checks the current PC connection when you return to a project. If access ends, the old session can no longer authorize a task.
+
 # 0.1.5 — Edit a talking-head video with its original audio
 
 - When a request times out, check its status and charges before submitting again. OpenMontage now distinguishes a cancellation from an unconfirmed result.
