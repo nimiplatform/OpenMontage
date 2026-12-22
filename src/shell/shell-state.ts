@@ -2,7 +2,9 @@ import type {
   NimiAppScope,
   NimiAppSessionIssue,
   NimiAppSessionSnapshot,
+  NimiScopeChangeReason,
   NimiShellElement,
+  NimiShellEvents,
 } from '@nimiplatform/app-shell';
 
 export const NIMI_SHELL_LIFECYCLE_EVENTS = [
@@ -20,6 +22,19 @@ const REVOCATION_REASON_CODES = new Set([
   'PRIMARY_RUNTIME_BINDING_CHANGED',
   'RUNTIME_CLIENT_SOURCE_CHANGED',
 ]);
+
+const EXPLICIT_RETIRE_SCOPE_REASONS = new Set<NimiScopeChangeReason>([
+  'manual-disconnect',
+  'revoked',
+  'signed-out',
+]);
+
+export type NimiScopeChangeDetail = NimiShellEvents['nimi:scope-change']['detail'];
+
+export type ShellResolveOptions = Readonly<{
+  revoked?: boolean;
+  scopeChange?: Partial<NimiScopeChangeDetail>;
+}>;
 
 export type DesktopShellState = Readonly<{
   scope: NimiAppScope | null;
@@ -49,12 +64,23 @@ function isRevocationIssue(issue: NimiAppSessionIssue | null | undefined): boole
   return Boolean(issue?.reasonCode && REVOCATION_REASON_CODES.has(issue.reasonCode));
 }
 
+function isExplicitRetireScopeReason(reason: NimiScopeChangeReason | undefined): boolean {
+  return Boolean(reason && EXPLICIT_RETIRE_SCOPE_REASONS.has(reason));
+}
+
+function isExplicitRuntimeDisconnect(runtime: NimiAppSessionSnapshot['runtime']): boolean {
+  return (
+    (runtime.status === 'disconnected' || runtime.status === 'unavailable')
+    && (runtime.reason === 'manual-disconnect' || runtime.reason === 'signed-out')
+  );
+}
+
 export function resolveDesktopShellState(
   shell: ShellSnapshotSource,
   previous: DesktopShellState = EMPTY_DESKTOP_SHELL_STATE,
-  options: { revoked?: boolean } = {},
+  options: ShellResolveOptions = {},
 ): DesktopShellState {
-  if (options.revoked) {
+  if (options.revoked || isExplicitRetireScopeReason(options.scopeChange?.reason)) {
     return EMPTY_DESKTOP_SHELL_STATE;
   }
   const snapshot: NimiAppSessionSnapshot | undefined = shell.snapshot;
@@ -68,6 +94,7 @@ export function resolveDesktopShellState(
   if (
     snapshot.pendingRevocation
     || isRevocationIssue(snapshot.issue)
+    || isExplicitRuntimeDisconnect(snapshot.runtime)
     || snapshot.identity.status !== 'signed-in'
     || snapshot.identity.signal.aborted
     || snapshot.runtime.status !== 'connected'
@@ -96,9 +123,9 @@ export function resolveRemoteShellState(
   shell: ShellSnapshotSource,
   previous: RemoteShellState,
   kind: 'web' | 'android',
-  options: { revoked?: boolean } = {},
+  options: ShellResolveOptions = {},
 ): RemoteShellState {
-  if (options.revoked) {
+  if (options.revoked || isExplicitRetireScopeReason(options.scopeChange?.reason)) {
     return EMPTY_REMOTE_SHELL_STATE;
   }
   const snapshot: NimiAppSessionSnapshot | undefined = shell.snapshot;
@@ -116,9 +143,13 @@ export function resolveRemoteShellState(
   if (
     snapshot.pendingRevocation
     || isRevocationIssue(snapshot.issue)
+    || isExplicitRuntimeDisconnect(snapshot.runtime)
     || snapshot.identity.status !== 'signed-in'
     || snapshot.identity.signal.aborted
   ) {
+    return EMPTY_REMOTE_SHELL_STATE;
+  }
+  if (kind === 'android' && snapshot.issue != null) {
     return EMPTY_REMOTE_SHELL_STATE;
   }
   const identity = JSON.stringify([snapshot.identity.viewKey, snapshot.identity.user?.accountId]);
@@ -141,8 +172,13 @@ export function resolveRemoteShellState(
     }
     return EMPTY_REMOTE_SHELL_STATE;
   }
+  const androidBackgroundSuspended =
+    (snapshot.runtime.status === 'disconnected' && !snapshot.runtime.reason)
+    || snapshot.runtime.status === 'connecting'
+    || snapshot.runtime.status === 'recovering';
   if (
-    snapshot.runtime.status !== 'unavailable'
+    androidBackgroundSuspended
+    && !snapshot.issue
     && previous.scope !== null
     && previous.viewKey === androidViewKey(identity, previous.scope)
   ) {
@@ -155,18 +191,36 @@ export function resolveRemoteShellState(
 export function subscribeNimiShellLifecycle(
   shell: Pick<NimiShellElement, 'addEventListener' | 'removeEventListener'>,
   handlers: {
-    onSync: () => void;
+    onSync: (options?: ShellResolveOptions) => void;
     onRevoked: () => void;
+    onScopeChange?: (detail: NimiScopeChangeDetail | undefined) => void;
   },
 ): () => void {
-  shell.addEventListener('nimi:ready', handlers.onSync);
-  shell.addEventListener('nimi:scope-change', handlers.onSync);
-  shell.addEventListener('nimi:state-change', handlers.onSync);
-  shell.addEventListener('nimi:revoked', handlers.onRevoked);
+  const handleReady = () => {
+    handlers.onSync();
+  };
+  const handleScopeChange = (event?: NimiShellEvents['nimi:scope-change']) => {
+    const detail = event?.detail;
+    if (handlers.onScopeChange) {
+      handlers.onScopeChange(detail);
+      return;
+    }
+    handlers.onSync(detail ? { scopeChange: detail } : undefined);
+  };
+  const handleStateChange = () => {
+    handlers.onSync();
+  };
+  const handleRevoked = () => {
+    handlers.onRevoked();
+  };
+  shell.addEventListener('nimi:ready', handleReady);
+  shell.addEventListener('nimi:scope-change', handleScopeChange);
+  shell.addEventListener('nimi:state-change', handleStateChange);
+  shell.addEventListener('nimi:revoked', handleRevoked);
   return () => {
-    shell.removeEventListener('nimi:ready', handlers.onSync);
-    shell.removeEventListener('nimi:scope-change', handlers.onSync);
-    shell.removeEventListener('nimi:state-change', handlers.onSync);
-    shell.removeEventListener('nimi:revoked', handlers.onRevoked);
+    shell.removeEventListener('nimi:ready', handleReady);
+    shell.removeEventListener('nimi:scope-change', handleScopeChange);
+    shell.removeEventListener('nimi:state-change', handleStateChange);
+    shell.removeEventListener('nimi:revoked', handleRevoked);
   };
 }

@@ -6,7 +6,7 @@ import type { AudioPreparationInput, MediaRenderInput } from './media-contract.j
 
 const MAX_BYTES = 128 * 1024 * 1024;
 type BlobRecord = { owner: string; file: string; size: number; received: number; mimeType: string; touched: number; digest?: string; result?: boolean };
-type MediaJob = { owner: string; state: 'running' | 'completed' | 'failed'; inputIds: string[]; result?: Record<string, unknown>; error?: string; work: Promise<void> };
+type MediaJob = { owner: string; state: 'running' | 'completed' | 'failed'; inputIds: string[]; stopRequested?: boolean; result?: Record<string, unknown>; error?: string; work: Promise<void> };
 
 /** App media work only. No Runtime proxy, filesystem path, secret or native data identity crosses this boundary. */
 export class RemoteMediaProvider {
@@ -65,7 +65,12 @@ export class RemoteMediaProvider {
       if (!job || job.owner !== owner) return {state:'unknown'};
       return {state:job.state,result:job.result,error:job.error};
     }
-    if (operation === 'operation.stop') { this.job(owner,input.id);await this.media.cancel(input.id);return {requested:true}; }
+    if (operation === 'operation.stop') {
+      const job = this.job(owner, input.id);
+      if (job.state === 'running') job.stopRequested = true;
+      await this.media.cancel(input.id);
+      return { requested: true };
+    }
     if (operation === 'operation.release') {
       const job = this.job(owner,input.id);
       if (job.state === 'running') throw new Error('A running operation cannot be released.');
@@ -99,7 +104,36 @@ export class RemoteMediaProvider {
     } else {const source=await read(input.source);work=async()=>({...await this.media.prepareAudio({...input,bytes:source.bytes,mimeType:source.mimeType} as AudioPreparationInput)});}
     const inputIds: string[] = operation === 'render.start' ? input.scenes.flatMap((scene: Record<string,string>)=>[scene.visual,...(scene.narration?[scene.narration]:[])]).concat(input.music?[input.music]:[]) : [input.source];
     const job:MediaJob={owner,state:'running',inputIds,work:Promise.resolve()};this.jobs.set(id,job);
-    job.work=(async()=>{try{const result=await work();if(this.closed)return;const blobId=randomUUID();await mkdir(this.root,{recursive:true});const file=path.join(this.root,blobId);await writeFile(file,result.bytes);const digest='sha256:'+createHash('sha256').update(result.bytes).digest('hex');this.blobs.set(blobId,{owner,file,size:result.bytes.byteLength,received:result.bytes.byteLength,mimeType:result.mimeType,touched:Date.now(),digest,result:true});const {bytes,...metadata}=result;job.result={...metadata,blobId};job.state='completed';}catch(cause){job.state='failed';job.error=cause instanceof Error?cause.message:String(cause);}})();
+    job.work=(async()=>{
+      let stagedFile: string | undefined;
+      try {
+        const result = await work();
+        if (this.closed) { job.state = 'failed'; job.error = 'The PC media scope ended.'; return; }
+        if (job.stopRequested) { job.state = 'failed'; job.error = 'Video rendering was canceled.'; return; }
+        if (!(result.bytes instanceof Uint8Array) || !result.bytes.byteLength) {
+          throw new Error('The media worker returned empty output.');
+        }
+        const blobId = randomUUID();
+        await mkdir(this.root, { recursive: true });
+        stagedFile = path.join(this.root, blobId);
+        await writeFile(stagedFile, result.bytes);
+        if (this.closed || job.stopRequested) {
+          await rm(stagedFile, { force: true }).catch(() => undefined);
+          job.state = 'failed';
+          job.error = this.closed ? 'The PC media scope ended.' : 'Video rendering was canceled.';
+          return;
+        }
+        const digest = 'sha256:' + createHash('sha256').update(result.bytes).digest('hex');
+        this.blobs.set(blobId, { owner, file: stagedFile, size: result.bytes.byteLength, received: result.bytes.byteLength, mimeType: result.mimeType, touched: Date.now(), digest, result: true });
+        const { bytes, ...metadata } = result;
+        job.result = { ...metadata, blobId };
+        job.state = 'completed';
+      } catch (cause) {
+        if (stagedFile) await rm(stagedFile, { force: true }).catch(() => undefined);
+        job.state = 'failed';
+        job.error = cause instanceof Error ? cause.message : String(cause);
+      }
+    })();
     return {id};
   }
   close(): Promise<void> {

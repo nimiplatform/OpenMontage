@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { MediaRenderer, mediaWorkerEnvironment, resolveMediaRuntimePaths } from '../../src-electron/media-runtime.ts';
+import { MediaRenderer, mediaWorkerArgs, mediaWorkerEnvironment, resolveMediaRuntimePaths } from '../../src-electron/media-runtime.ts';
 
 const appRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const resourcesPath = packagedResources(appRoot);
@@ -29,7 +29,7 @@ test('the local media runtime renders actual image/audio inputs to a 720p MP4', 
       '    audio.setparams((1, 2, 24000, 0, "NONE", "not compressed"))',
       '    audio.writeframes(b"".join(struct.pack("<h", round(4000 * math.sin(2 * math.pi * 440 * frame / 24000))) for frame in range(12000)))',
     ].join('\n');
-    const fixture = spawnSync(paths.python, ['-B', '-c', fixtureScript, scratch], { encoding: 'utf8', windowsHide: true });
+    const fixture = spawnSync(paths.python, ['-I', '-B', '-X', 'utf8', '-c', fixtureScript, scratch], { encoding: 'utf8', windowsHide: true });
     assert.equal(fixture.status, 0, fixture.stderr);
     const image = new Uint8Array(await readFile(path.join(scratch, 'image.png')));
     const narration = new Uint8Array(await readFile(path.join(scratch, 'audio.wav')));
@@ -50,7 +50,7 @@ test('the local media runtime renders actual image/audio inputs to a 720p MP4', 
     const visible = whiteRows(0.1);
     assert.ok(visible.length > 45 && Math.max(...visible) < 180, 'the requested large caption must appear at the top without requiring an original-workflow EDL');
     assert.equal(whiteRows(0.4).length, 0, 'the caption must disappear after its cue ends');
-    const silence = spawnSync(paths.python, ['-B', '-c', 'import sys,wave\nwith wave.open(sys.argv[1], "wb") as audio:\n audio.setparams((1,2,24000,0,"NONE","not compressed"))\n audio.writeframes(bytes(24000))', path.join(scratch, 'silent.wav')], { encoding: 'utf8', windowsHide: true });
+    const silence = spawnSync(paths.python, ['-I', '-B', '-X', 'utf8', '-c', 'import sys,wave\nwith wave.open(sys.argv[1], "wb") as audio:\n audio.setparams((1,2,24000,0,"NONE","not compressed"))\n audio.writeframes(bytes(24000))', path.join(scratch, 'silent.wav')], { encoding: 'utf8', windowsHide: true });
     assert.equal(silence.status, 0, silence.stderr);
     await assert.rejects(renderer.render({ renderId: 'silent-narration-test', scenes: [{ visual: image, visualMimeType: 'image/png', narration: new Uint8Array(await readFile(path.join(scratch, 'silent.wav'))), narrationMimeType: 'audio/wav' }] }), /effectively silent/);
     const canceled = assert.rejects(renderer.render({ renderId: 'dispose-active-render', scenes: [{ visual: image, visualMimeType: 'image/png', ...(process.platform === 'darwin' ? { durationSeconds: 30 } : { narration, narrationMimeType: 'audio/wav' }) }] }), /canceled/);
@@ -97,7 +97,7 @@ test('canonical edit trims and reorders real video with a still insert', { timeo
     // A two-color source makes the requested source trim observable in output pixels.
     const fixture = spawnSync(paths.ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=320x180:d=1:r=30', '-f', 'lavfi', '-i', 'color=c=blue:s=320x180:d=1:r=30', '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map', '[v]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', path.join(scratch, 'source.mp4')], { encoding: 'utf8', windowsHide: true });
     assert.equal(fixture.status, 0, fixture.stderr);
-    const still = spawnSync(paths.python, ['-B', '-c', 'from PIL import Image; import sys; Image.new("RGB",(320,180),(0,255,0)).save(sys.argv[1])', path.join(scratch, 'still.png')], { encoding: 'utf8', windowsHide: true });
+    const still = spawnSync(paths.python, ['-I', '-B', '-X', 'utf8', '-c', 'from PIL import Image; import sys; Image.new("RGB",(320,180),(0,255,0)).save(sys.argv[1])', path.join(scratch, 'still.png')], { encoding: 'utf8', windowsHide: true });
     assert.equal(still.status, 0, still.stderr);
     const result = await renderer.render({ renderId: 'video-source-trim', scenes: [
       { visual: new Uint8Array(await readFile(path.join(scratch, 'still.png'))), visualMimeType: 'image/png', visualAssetId: 'still', durationSeconds: 0.5 },
@@ -141,5 +141,56 @@ test('media subprocesses inherit only the selected operating-system environment'
   } finally {
     if (previous === undefined) delete process.env[name];
     else process.env[name] = previous;
+  }
+});
+
+test('packaged and dev media workers run isolated (-I -B -X utf8) without PYTHONPATH leakage or bytecode writes', async () => {
+  const packagedPaths = resolveMediaRuntimePaths({ appRoot, scratchRoot: os.tmpdir(), packaged: true, resourcesPath });
+  const devPaths = resolveMediaRuntimePaths({ appRoot, scratchRoot: os.tmpdir(), packaged: false, resourcesPath });
+  assert.deepEqual(mediaWorkerArgs(packagedPaths), ['-I', '-B', '-X', 'utf8', '-m', 'app_runtime.media_worker']);
+  assert.deepEqual(mediaWorkerArgs(devPaths), ['-I', '-B', '-X', 'utf8', path.join(appRoot, 'app_runtime', 'media_worker.py')]);
+
+  const poisonedPath = path.join(os.tmpdir(), 'openmontage-poisoned-pythonpath');
+  const probe = spawnSync(
+    packagedPaths.python,
+    [
+      '-I', '-B', '-X', 'utf8', '-c',
+      'import json, sys, PIL, app_runtime.media_worker; print(json.dumps({"isolated": sys.flags.isolated, "dont_write_bytecode": sys.flags.dont_write_bytecode, "utf8_mode": sys.flags.utf8_mode, "path": sys.path}))',
+    ],
+    {
+      encoding: 'utf8',
+      windowsHide: true,
+      env: { ...process.env, PYTHONPATH: poisonedPath, PYTHONSTARTUP: poisonedPath, PYTHONUTF8: '0', PYTHONDONTWRITEBYTECODE: '0' },
+    },
+  );
+  assert.equal(probe.status, 0, probe.stderr);
+  const info = JSON.parse(probe.stdout.trim());
+  assert.equal(info.isolated, 1);
+  assert.equal(info.dont_write_bytecode, 1);
+  assert.equal(info.utf8_mode, 1);
+  assert.equal(info.path.some((entry) => entry.includes('openmontage-poisoned-pythonpath')), false);
+
+  const scratch = await mkdtemp(path.join(os.tmpdir(), 'openmontage-isolated-worker-'));
+  const previousPythonPath = process.env.PYTHONPATH;
+  process.env.PYTHONPATH = poisonedPath;
+  try {
+    const packagedRenderer = new MediaRenderer(resolveMediaRuntimePaths({ appRoot, scratchRoot: path.join(scratch, 'pkg'), packaged: true, resourcesPath }));
+    const catalog = await packagedRenderer.pipelineContext({});
+    assert.equal(catalog.type, 'catalog');
+    assert.ok(catalog.pipelines.length > 0);
+    await packagedRenderer.dispose();
+
+    const hasDevVenv = await access(devPaths.python).then(() => true, () => false);
+    if (hasDevVenv) {
+      const devRenderer = new MediaRenderer(resolveMediaRuntimePaths({ appRoot, scratchRoot: path.join(scratch, 'dev'), packaged: false, resourcesPath }));
+      const devCatalog = await devRenderer.pipelineContext({});
+      assert.equal(devCatalog.type, 'catalog');
+      assert.ok(devCatalog.pipelines.length > 0);
+      await devRenderer.dispose();
+    }
+  } finally {
+    if (previousPythonPath === undefined) delete process.env.PYTHONPATH;
+    else process.env.PYTHONPATH = previousPythonPath;
+    await rm(scratch, { recursive: true, force: true });
   }
 });

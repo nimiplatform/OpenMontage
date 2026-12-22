@@ -41,6 +41,10 @@ function mediaInput(image: { bytes: Uint8Array; mimeType: string }, narration?: 
 
 export function useProductionController() {
   const {kind,client,media,connected,scope}=useMontagePlatform();
+  const latestRuntimeRef = useRef({ client, media });
+  useLayoutEffect(() => {
+    latestRuntimeRef.current = { client, media };
+  }, [client, media]);
   const [project, setProject] = useState(newProductionProject);
   const projectRef = useRef(project);
   const projectOpened = useRef(false);
@@ -243,8 +247,9 @@ export function useProductionController() {
     uploadController.current?.abort();
     stopRequested.current = true;
     void textCancel.current?.();
-    if (currentJob.current) void client.ai.scenarioJobs.cancel(currentJob.current, 'OpenMontage window closed').catch(() => undefined);
-    if (currentRender.current) void media?.cancel(currentRender.current).catch(() => undefined);
+    const { client: activeClient, media: activeMedia } = latestRuntimeRef.current;
+    if (currentJob.current) void activeClient.ai.scenarioJobs.cancel(currentJob.current, 'OpenMontage window closed').catch(() => undefined);
+    if (currentRender.current) void activeMedia?.cancel(currentRender.current, projectRef.current.pendingRender?.targetRef).catch(() => undefined);
   }, []);
 
   const splitScript = async () => {
@@ -341,6 +346,9 @@ export function useProductionController() {
   };
   const finishRender = async (result: MediaRenderResult, renderId: string, subtitlesApplied: boolean) => {
     const current = projectRef.current;
+    if (!(result.bytes instanceof Uint8Array) || !result.bytes.byteLength || !Number.isFinite(result.durationSeconds) || result.durationSeconds <= 0) {
+      throw new Error('合成结果不完整，未记录完成状态。');
+    }
     if (current.pendingRender && current.pendingRender.inputKey !== renderInputKey(current)) throw new Error('制作输入已改变，原合成不能覆盖当前项目。请先结束这次等待，再明确创建新合成。');
     if (talkingHead && !result.hasAudio) throw new Error('成片没有保留原声，请检查原视频的音轨。');
     if (activeRepository.current !== repository) throw new Error('连接已更改，请重新读取原合成结果。');
@@ -406,7 +414,10 @@ export function useProductionController() {
       const result = await media.render({ renderId, scenes, ...(originalWorkflow ? { editDecisions: projectRef.current.artifacts?.edit_decisions } : {}), ...(music ? { music: { bytes: music.bytes, mimeType: music.mimeType } } : {}), ...(subtitles ? { subtitles: { cues: subtitles.cues, fontSize: subtitles.fontSize, position: subtitles.position } } : {}) }, media.readRenderResult ? async targetRef => {
         await saveProject(updateProject({pendingRender:{id:renderId,targetRef,inputKey,subtitlesApplied:!!subtitles}}));
       } : undefined, kind === 'desktop' ? undefined : () => setProgress('电脑已接收合成，等待原任务结果'));
-      if (stopRequested.current) return false;
+      if (stopRequested.current) {
+        if (!projectRef.current.pendingRender) throw new Error('已停止合成。');
+        return false;
+      }
       await finishRender(result, renderId, !!subtitles);
       return true;
     } catch (cause) {

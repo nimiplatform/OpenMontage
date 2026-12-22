@@ -67,3 +67,68 @@ test('staged media and operation IDs stay with their real caller; uncertain work
   }
   await assert.rejects(access(root));
 });
+
+test('canceling a running render or receiving empty bytes never emits a fake completion', async () => {
+  const root = await mkdtemp(path.resolve('.nimi/local/test/openmontage-remote-'));
+  let resolveRender;
+  let canceledId;
+  const provider = new RemoteMediaProvider(
+    {
+      render: async (input) => {
+        if (input.renderId === 'render-empty') {
+          return { bytes: new Uint8Array(0), width: 1280, height: 720, durationSeconds: 2, mimeType: 'video/mp4' };
+        }
+        return await new Promise((resolve) => {
+          resolveRender = () => resolve({
+            bytes: new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]),
+            width: 1280,
+            height: 720,
+            durationSeconds: 2,
+            mimeType: 'video/mp4',
+          });
+        });
+      },
+      cancel: async (id) => {
+        canceledId = id;
+      },
+      dispose: async () => {},
+    },
+    root,
+  );
+  const call = (owner, operation, input) => provider.handleOperation(owner, operation, input);
+  try {
+    const { id } = await call('owner-a', 'upload', { action: 'begin', size: 4, mimeType: 'image/png' });
+    await call('owner-a', 'upload', { action: 'append', id, offset: 0, data: 'dGVzdA==' });
+    await call('owner-a', 'upload', { action: 'finish', id });
+
+    await call('owner-a', 'render.start', { renderId: 'render-cancel', scenes: [{ visual: id }] });
+    while (!resolveRender) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await call('owner-a', 'operation.stop', { id: 'render-cancel' });
+    assert.equal(canceledId, 'render-cancel');
+    // Even if the worker resolves late after stop was requested, the job must fail, never complete.
+    resolveRender();
+    let state = await call('owner-a', 'operation.read', { id: 'render-cancel' });
+    while (state.state === 'running') {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      state = await call('owner-a', 'operation.read', { id: 'render-cancel' });
+    }
+    assert.equal(state.state, 'failed');
+    assert.equal(state.result, undefined);
+    assert.match(state.error, /canceled/);
+
+    await call('owner-a', 'render.start', { renderId: 'render-empty', scenes: [{ visual: id }] });
+    let emptyState = await call('owner-a', 'operation.read', { id: 'render-empty' });
+    while (emptyState.state === 'running') {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      emptyState = await call('owner-a', 'operation.read', { id: 'render-empty' });
+    }
+    assert.equal(emptyState.state, 'failed');
+    assert.equal(emptyState.result, undefined);
+    assert.match(emptyState.error, /empty output/);
+  } finally {
+    await provider.close();
+  }
+  await assert.rejects(access(root));
+});

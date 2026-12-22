@@ -7,6 +7,7 @@ import {
   resolveDesktopShellState,
   subscribeNimiShellLifecycle,
   type DesktopShellState,
+  type ShellResolveOptions,
 } from './shell-state.js';
 
 export function App() {
@@ -18,9 +19,9 @@ export function App() {
 
     void waitForNimiShell().then((shell) => {
       if (!active) return;
-      const sync = () => {
+      const sync = (options?: ShellResolveOptions) => {
         if (!active) return;
-        setShellState((previous) => resolveDesktopShellState(shell, previous));
+        setShellState((previous) => resolveDesktopShellState(shell, previous, options));
       };
       const handleRevoked = () => {
         if (!active) return;

@@ -20,6 +20,12 @@ import sys
 import wave
 from typing import Any
 
+# Support isolated mode (-I) in development virtualenvs where the repo root is
+# not configured in a packaged .pth file.
+_APP_ROOT = str(Path(__file__).resolve().parent.parent)
+if _APP_ROOT not in sys.path:
+    sys.path.insert(0, _APP_ROOT)
+
 
 def probe_media(file_path: Path) -> dict[str, Any]:
     executable = shutil.which("ffprobe")

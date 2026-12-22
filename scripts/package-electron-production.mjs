@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, open, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -135,10 +135,11 @@ try {
     appVersion: RESOURCE_VERSION,
     buildVersion: RESOURCE_VERSION,
     electronVersion: electronPackage.version,
+    download: { checksums: requireFromApp('electron/checksums.json') },
     out: outputRoot,
     tmpdir: packagerTempRoot,
     overwrite: false,
-    asar: false,
+    asar: { unpack: '*.{node,dylib,dll}' },
     ...(MACOS_BUILD ? { extraResource: [path.join(stagingRoot, 'nimi-native')] } : {}),
     prune: false,
     quiet: true,
@@ -153,7 +154,7 @@ try {
     afterCopy: [async ({ buildPath }) => {
       await prepareMediaRuntime(appRoot, path.dirname(buildPath));
     }],
-    afterInitialize: [async ({ buildPath }) => {
+    beforeAsar: [async ({ buildPath }) => {
       const packagedManifestPath = path.join(buildPath, 'package.json');
       const packagedManifest = JSON.parse(await readFile(packagedManifestPath, 'utf8'));
       packagedManifest.version = APP_VERSION;
@@ -179,11 +180,13 @@ try {
     ? path.join(expectedPackageRoot, `${APP_EXECUTABLE_NAME}.app`, 'Contents', 'Resources')
     : path.join(expectedPackageRoot, 'resources');
   await assertCleanAppBundle(resourcesRoot);
+  await assertNoPythonBytecode(path.join(resourcesRoot, 'openmontage-media'));
   await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--test', 'test/media/checkpoint.test.mjs', 'test/media/media-runtime.test.mjs', 'test/media/subtitles.test.mjs', 'test/media/talking-head.test.mjs'], { cwd: appRoot, stdio: 'inherit', windowsHide: true });
     child.once('error', reject);
     child.once('close', (code) => (code === 0 ? resolve() : reject(new Error(`Packaged media tests failed (${code}).`))));
   });
+  await assertNoPythonBytecode(path.join(resourcesRoot, 'openmontage-media'));
   if (MACOS_BUILD) {
     // Media execution must leave the sealed install payload unchanged.
     await new Promise((resolve, reject) => {
@@ -211,6 +214,33 @@ async function verifyNodeSyntax(scriptPath) {
   });
 }
 
+async function listAsarPaths(asarPath) {
+  const handle = await open(asarPath, 'r');
+  try {
+    const headerPrefix = Buffer.alloc(16);
+    const prefixRead = await handle.read(headerPrefix, 0, 16, 0);
+    if (prefixRead.bytesRead !== 16) throw new Error('Invalid app.asar header.');
+    const jsonLength = headerPrefix.readUInt32LE(12);
+    if (jsonLength === 0 || jsonLength > 64 * 1024 * 1024) throw new Error('Invalid app.asar header length.');
+    const jsonBuffer = Buffer.alloc(jsonLength);
+    const jsonRead = await handle.read(jsonBuffer, 0, jsonLength, 16);
+    if (jsonRead.bytesRead !== jsonLength) throw new Error('Truncated app.asar header.');
+    const root = JSON.parse(jsonBuffer.toString('utf8'));
+    const entries = [];
+    const walk = (node, prefix) => {
+      for (const [name, child] of Object.entries(node?.files || {})) {
+        const next = prefix ? `${prefix}/${name}` : name;
+        if (child && typeof child === 'object' && child.files) walk(child, next);
+        else entries.push(next);
+      }
+    };
+    walk(root, '');
+    return entries;
+  } finally {
+    await handle.close();
+  }
+}
+
 async function listTreePaths(rootDir, prefix = '') {
   let items;
   try {
@@ -229,7 +259,9 @@ async function listTreePaths(rootDir, prefix = '') {
 }
 
 async function assertCleanAppBundle(resourcesRoot) {
-  const allPaths = await listTreePaths(path.join(resourcesRoot, 'app'));
+  const asarPaths = await listAsarPaths(path.join(resourcesRoot, 'app.asar'));
+  const unpackedPaths = await listTreePaths(path.join(resourcesRoot, 'app.asar.unpacked'));
+  const allPaths = [...asarPaths, ...unpackedPaths];
   const forbiddenPatterns = [
     /(?:^|\/)@electron-internal(?:\/|$)/,
     /(?:^|\/)node_modules\/typescript(?:\/|$)/,
@@ -243,6 +275,21 @@ async function assertCleanAppBundle(resourcesRoot) {
       if (pattern.test(entryPath)) {
         throw new Error(`Unexpected contaminated payload entry in Electron bundle: ${entryPath}`);
       }
+    }
+  }
+  if (!MACOS_BUILD) {
+    const expectedNode = `node_modules/${NATIVE_BINDING_PACKAGE}/nimi_shell_protected_local.node`;
+    if (!unpackedPaths.includes(expectedNode)) {
+      throw new Error(`Expected unpacked native binding missing from app.asar.unpacked: ${expectedNode}`);
+    }
+  }
+}
+
+async function assertNoPythonBytecode(mediaRoot) {
+  const entries = await listTreePaths(mediaRoot);
+  for (const entryPath of entries) {
+    if (/(?:^|\/)__pycache__(?:\/|$)/i.test(entryPath) || /\.py[co]$/i.test(entryPath)) {
+      throw new Error(`Unexpected Python bytecode artifact in packaged media runtime: ${entryPath}`);
     }
   }
 }

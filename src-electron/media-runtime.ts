@@ -10,6 +10,7 @@ export type MediaRuntimePaths = {
   readonly python: string;
   readonly ffmpeg: string;
   readonly ffprobe: string;
+  readonly packaged?: boolean;
   readonly nodeDirectory?: string;
   readonly browser?: string;
 };
@@ -35,6 +36,7 @@ export function resolveMediaRuntimePaths(input: {
       python: path.join(runtimeRoot, 'python', windows ? 'python.exe' : 'bin/python3'),
       ffmpeg: path.join(mediaBinaries, 'ffmpeg' + executableSuffix),
       ffprobe: path.join(mediaBinaries, 'ffprobe' + executableSuffix),
+      packaged: true,
       nodeDirectory: path.join(runtimeRoot, windows ? 'node' : 'node/bin'),
       browser: path.join(runtimeRoot, 'browser', 'chrome-headless-shell' + executableSuffix),
     };
@@ -45,6 +47,7 @@ export function resolveMediaRuntimePaths(input: {
     python: path.join(input.appRoot, '.venv', windows ? 'Scripts/python.exe' : 'bin/python3'),
     ffmpeg: path.join(mediaBinaries, 'ffmpeg' + executableSuffix),
     ffprobe: path.join(mediaBinaries, 'ffprobe' + executableSuffix),
+    packaged: false,
   };
 }
 
@@ -58,6 +61,13 @@ export function inspectMediaRuntime(paths: MediaRuntimePaths): MediaAvailability
   };
   const missing = Object.entries(files).filter(([, file]) => !file || !existsSync(file)).map(([label]) => label);
   return { available: missing.length === 0, missing };
+}
+
+export function mediaWorkerArgs(paths: MediaRuntimePaths): string[] {
+  const packaged = paths.packaged ?? Boolean(paths.nodeDirectory);
+  return packaged
+    ? ['-I', '-B', '-X', 'utf8', '-m', 'app_runtime.media_worker']
+    : ['-I', '-B', '-X', 'utf8', path.join(path.resolve(paths.appRoot), 'app_runtime', 'media_worker.py')];
 }
 
 export function mediaWorkerEnvironment(paths: MediaRuntimePaths, productionRoot: string): NodeJS.ProcessEnv {
@@ -256,6 +266,9 @@ export class MediaRenderer {
       const output = await stat(outputPath);
       if (!output.isFile() || !output.size || output.size > MAX_PREVIEW_BYTES) throw new Error('The rendered preview exceeds the supported size or is missing.');
       const bytes = new Uint8Array(await readFile(outputPath));
+      if (bytes.byteLength < 8 || Buffer.from(bytes.subarray(4, 8)).toString('ascii') !== 'ftyp') {
+        throw new Error('The rendered output is not a valid MP4 file.');
+      }
       if (active.canceled) throw new Error('Video rendering was canceled.');
         return { bytes, width: 1280, height: 720, durationSeconds: response.durationSeconds, mimeType: 'video/mp4', hasAudio: response.hasAudio === true };
     } finally {
@@ -305,7 +318,8 @@ export class MediaRenderer {
 
   private runWorker(active: ActiveRender, workspace: string, request: Record<string, unknown>): Promise<Record<string, unknown>> {
     return new Promise((resolve, reject) => {
-      const child = spawn(this.paths.python, ['-m', 'app_runtime.media_worker'], {
+      if (active.canceled) { reject(new Error('Video rendering was canceled.')); return; }
+      const child = spawn(this.paths.python, mediaWorkerArgs(this.paths), {
         cwd: this.paths.appRoot, env: mediaWorkerEnvironment(this.paths, workspace), windowsHide: true,
         detached: process.platform !== 'win32',
         stdio: ['pipe', 'pipe', 'pipe'],

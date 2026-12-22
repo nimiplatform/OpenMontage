@@ -335,3 +335,349 @@ test('Android retains drafts only for the same account, PC and source revision',
   assert.notEqual(resolve(first, 'pc-a', 2).viewKey, first.viewKey);
   assert.notEqual(resolve(first, 'pc-a', 1, 'two').viewKey, first.viewKey);
 });
+
+test('Android manual-disconnect clears workspace immediately and does not retain aborted scope', () => {
+  const identitySignal = new AbortController().signal;
+  const scopeController = new AbortController();
+  const scope1 = {
+    client: { primary: { bindingId: 'pc-a' }, sourceRevision: 1 },
+    signal: scopeController.signal,
+    viewKey: 'connection-1',
+  };
+  const connected = resolveRemoteShellState(
+    {
+      scope: scope1,
+      snapshot: {
+        identity: { status: 'signed-in', user: { accountId: 'acct-1' }, viewKey: 'identity-1', signal: identitySignal },
+        runtime: { status: 'connected', scope: scope1 },
+        busy: 'none',
+        issue: null,
+        pendingRevocation: false,
+        webView: null,
+      },
+    },
+    EMPTY_REMOTE_SHELL_STATE,
+    'android',
+  );
+  assert.equal(connected.scope, scope1);
+  assert.equal(connected.connected, true);
+
+  // Explicit manual disconnect aborts the peer scope and sets runtime.reason = 'manual-disconnect'.
+  scopeController.abort();
+  const manualDisconnected = resolveRemoteShellState(
+    {
+      scope: null,
+      snapshot: {
+        identity: { status: 'signed-in', user: { accountId: 'acct-1' }, viewKey: 'identity-1', signal: identitySignal },
+        runtime: { status: 'disconnected', reason: 'manual-disconnect' },
+        busy: 'none',
+        issue: null,
+        pendingRevocation: false,
+        webView: null,
+      },
+    },
+    connected,
+    'android',
+  );
+  assert.deepEqual(manualDisconnected, EMPTY_REMOTE_SHELL_STATE);
+
+  // Explicit runtime.reason = 'signed-out' also clears immediately.
+  const explicitSignedOutReason = resolveRemoteShellState(
+    {
+      scope: null,
+      snapshot: {
+        identity: { status: 'signed-in', user: { accountId: 'acct-1' }, viewKey: 'identity-1', signal: identitySignal },
+        runtime: { status: 'disconnected', reason: 'signed-out' },
+        busy: 'none',
+        issue: null,
+        pendingRevocation: false,
+        webView: null,
+      },
+    },
+    connected,
+    'android',
+  );
+  assert.deepEqual(explicitSignedOutReason, EMPTY_REMOTE_SHELL_STATE);
+
+  // Even via nimi:scope-change detail alone, manual-disconnect / revoked / signed-out retire immediately.
+  for (const reason of ['manual-disconnect', 'revoked', 'signed-out']) {
+    const retired = resolveRemoteShellState(
+      {
+        scope: null,
+        snapshot: {
+          identity: { status: 'signed-in', user: { accountId: 'acct-1' }, viewKey: 'identity-1', signal: identitySignal },
+          runtime: { status: 'disconnected' },
+          busy: 'none',
+          issue: null,
+          pendingRevocation: false,
+          webView: null,
+        },
+      },
+      connected,
+      'android',
+      { scopeChange: { scope: null, viewKey: null, retained: false, reason } },
+    );
+    assert.deepEqual(retired, EMPTY_REMOTE_SHELL_STATE);
+  }
+});
+
+test('Android background suspend retains workspace with connected=false across session-changed, connecting, and recovering', () => {
+  const identitySignal = new AbortController().signal;
+  const scopeController = new AbortController();
+  const scope1 = {
+    client: { primary: { bindingId: 'pc-a' }, sourceRevision: 1 },
+    signal: scopeController.signal,
+    viewKey: 'connection-1',
+  };
+  const connected = resolveRemoteShellState(
+    {
+      scope: scope1,
+      snapshot: {
+        identity: { status: 'signed-in', user: { accountId: 'acct-1' }, viewKey: 'identity-1', signal: identitySignal },
+        runtime: { status: 'connected', scope: scope1 },
+        busy: 'none',
+        issue: null,
+        pendingRevocation: false,
+        webView: null,
+      },
+    },
+    EMPTY_REMOTE_SHELL_STATE,
+    'android',
+  );
+
+  // App backgrounding suspends the runtime peer without setting runtime.reason or issue.
+  // @nimiplatform/app-shell dispatches nimi:scope-change with reason='session-changed' when webView is null.
+  scopeController.abort();
+  const suspended = resolveRemoteShellState(
+    {
+      scope: null,
+      snapshot: {
+        identity: { status: 'signed-in', user: { accountId: 'acct-1' }, viewKey: 'identity-1', signal: identitySignal },
+        runtime: { status: 'disconnected' },
+        busy: 'none',
+        issue: null,
+        pendingRevocation: false,
+        webView: null,
+      },
+    },
+    connected,
+    'android',
+    { scopeChange: { scope: null, viewKey: null, retained: false, reason: 'session-changed' } },
+  );
+  assert.equal(suspended.scope, scope1);
+  assert.equal(suspended.connected, false);
+  assert.equal(suspended.viewKey, connected.viewKey);
+
+  for (const status of ['connecting', 'recovering']) {
+    const resuming = resolveRemoteShellState(
+      {
+        scope: null,
+        snapshot: {
+          identity: { status: 'signed-in', user: { accountId: 'acct-1' }, viewKey: 'identity-1', signal: identitySignal },
+          runtime: { status },
+          busy: 'none',
+          issue: null,
+          pendingRevocation: false,
+          webView: null,
+        },
+      },
+      suspended,
+      'android',
+    );
+    assert.equal(resuming.scope, scope1);
+    assert.equal(resuming.connected, false);
+    assert.equal(resuming.viewKey, connected.viewKey);
+  }
+});
+
+test('Android clears workspace whenever snapshot.issue is non-null or pendingRevocation/revoked occurs', () => {
+  const identitySignal = new AbortController().signal;
+  const scope1 = {
+    client: { primary: { bindingId: 'pc-a' }, sourceRevision: 1 },
+    signal: new AbortController().signal,
+    viewKey: 'connection-1',
+  };
+  const connected = resolveRemoteShellState(
+    {
+      scope: scope1,
+      snapshot: {
+        identity: { status: 'signed-in', user: { accountId: 'acct-1' }, viewKey: 'identity-1', signal: identitySignal },
+        runtime: { status: 'connected', scope: scope1 },
+        busy: 'none',
+        issue: null,
+        pendingRevocation: false,
+        webView: null,
+      },
+    },
+    EMPTY_REMOTE_SHELL_STATE,
+    'android',
+  );
+
+  // Non-revocation runtime issue (e.g. DIRECT_CONNECTION_UNAVAILABLE) must NOT retain on Android.
+  const disconnectedWithIssue = resolveRemoteShellState(
+    {
+      scope: null,
+      snapshot: {
+        identity: { status: 'signed-in', user: { accountId: 'acct-1' }, viewKey: 'identity-1', signal: identitySignal },
+        runtime: { status: 'disconnected' },
+        busy: 'none',
+        issue: { area: 'runtime', message: 'Could not reconnect to the primary PC.', reasonCode: 'DIRECT_CONNECTION_UNAVAILABLE' },
+        pendingRevocation: false,
+        webView: null,
+      },
+    },
+    connected,
+    'android',
+  );
+  assert.deepEqual(disconnectedWithIssue, EMPTY_REMOTE_SHELL_STATE);
+
+  // pendingRevocation clears immediately even if runtime has not disconnected yet.
+  const pendingRevoke = resolveRemoteShellState(
+    {
+      scope: scope1,
+      snapshot: {
+        identity: { status: 'signed-in', user: { accountId: 'acct-1' }, viewKey: 'identity-1', signal: identitySignal },
+        runtime: { status: 'connected', scope: scope1 },
+        busy: 'none',
+        issue: null,
+        pendingRevocation: true,
+        webView: null,
+      },
+    },
+    connected,
+    'android',
+  );
+  assert.deepEqual(pendingRevoke, EMPTY_REMOTE_SHELL_STATE);
+
+  // Revocation issue clears immediately.
+  const revokedIssue = resolveRemoteShellState(
+    {
+      scope: null,
+      snapshot: {
+        identity: { status: 'signed-in', user: { accountId: 'acct-1' }, viewKey: 'identity-1', signal: identitySignal },
+        runtime: { status: 'disconnected' },
+        busy: 'none',
+        issue: { area: 'runtime', message: 'Source paused', reasonCode: 'RUNTIME_CLIENT_SOURCE_PAUSED' },
+        pendingRevocation: false,
+        webView: null,
+      },
+    },
+    connected,
+    'android',
+  );
+  assert.deepEqual(revokedIssue, EMPTY_REMOTE_SHELL_STATE);
+});
+
+test('subscribeNimiShellLifecycle threads nimi:scope-change detail and handles state-change-only signed-out after manual-disconnect or revoke', () => {
+  const identityController = new AbortController();
+  const scope1 = {
+    client: { primary: { bindingId: 'pc-a' }, sourceRevision: 1 },
+    signal: new AbortController().signal,
+    viewKey: 'connection-1',
+  };
+  const listeners = new Map();
+  const shell = {
+    scope: scope1,
+    snapshot: {
+      identity: { status: 'signed-in', user: { accountId: 'acct-1' }, viewKey: 'identity-1', signal: identityController.signal },
+      runtime: { status: 'connected', scope: scope1 },
+      busy: 'none',
+      issue: null,
+      pendingRevocation: false,
+      webView: null,
+    },
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+    removeEventListener(type, fn) {
+      if (listeners.get(type) === fn) listeners.delete(type);
+    },
+  };
+
+  let state = EMPTY_REMOTE_SHELL_STATE;
+  const dispose = subscribeNimiShellLifecycle(shell, {
+    onSync: (options) => {
+      state = resolveRemoteShellState(shell, state, 'android', options);
+    },
+    onRevoked: () => {
+      state = EMPTY_REMOTE_SHELL_STATE;
+    },
+  });
+
+  // Initial sync connects.
+  listeners.get('nimi:ready')();
+  assert.equal(state.scope, scope1);
+  assert.equal(state.connected, true);
+
+  // 1) Explicit manual-disconnect via nimi:scope-change + nimi:state-change.
+  shell.scope = null;
+  shell.snapshot = {
+    ...shell.snapshot,
+    runtime: { status: 'disconnected', reason: 'manual-disconnect' },
+  };
+  listeners.get('nimi:scope-change')({
+    detail: { scope: null, viewKey: null, retained: false, reason: 'manual-disconnect' },
+  });
+  assert.deepEqual(state, EMPTY_REMOTE_SHELL_STATE);
+  listeners.get('nimi:state-change')({ detail: { snapshot: shell.snapshot } });
+  assert.deepEqual(state, EMPTY_REMOTE_SHELL_STATE);
+
+  // 2) Subsequent explicit signed-out fires ONLY nimi:state-change (scope was already null).
+  identityController.abort();
+  shell.snapshot = {
+    identity: { status: 'signed-out' },
+    runtime: { status: 'disconnected', reason: 'signed-out' },
+    busy: 'sign-out',
+    issue: null,
+    pendingRevocation: false,
+    webView: null,
+  };
+  listeners.get('nimi:state-change')({ detail: { snapshot: shell.snapshot } });
+  assert.deepEqual(state, EMPTY_REMOTE_SHELL_STATE);
+
+  // 3) Reconnect, revoke, then nimi:state-change-only signed-out -> remains cleanly EMPTY_REMOTE_SHELL_STATE.
+  const identityController2 = new AbortController();
+  const scope2 = {
+    client: { primary: { bindingId: 'pc-a' }, sourceRevision: 1 },
+    signal: new AbortController().signal,
+    viewKey: 'connection-2',
+  };
+  shell.scope = scope2;
+  shell.snapshot = {
+    identity: { status: 'signed-in', user: { accountId: 'acct-1' }, viewKey: 'identity-2', signal: identityController2.signal },
+    runtime: { status: 'connected', scope: scope2 },
+    busy: 'none',
+    issue: null,
+    pendingRevocation: false,
+    webView: null,
+  };
+  listeners.get('nimi:scope-change')({
+    detail: { scope: scope2, viewKey: scope2.viewKey, retained: false, reason: 'connected' },
+  });
+  assert.equal(state.scope, scope2);
+  assert.equal(state.connected, true);
+
+  shell.scope = null;
+  shell.snapshot = {
+    ...shell.snapshot,
+    runtime: { status: 'unavailable' },
+    issue: { area: 'runtime', message: 'Revoked', reasonCode: 'RUNTIME_CLIENT_NOT_ADMITTED' },
+  };
+  listeners.get('nimi:revoked')({ detail: { reasonCode: 'RUNTIME_CLIENT_NOT_ADMITTED' } });
+  assert.deepEqual(state, EMPTY_REMOTE_SHELL_STATE);
+
+  // Follow-up nimi:state-change-only explicit signed-out.
+  identityController2.abort();
+  shell.snapshot = {
+    identity: { status: 'signed-out' },
+    runtime: { status: 'disconnected', reason: 'signed-out' },
+    busy: 'none',
+    issue: null,
+    pendingRevocation: false,
+    webView: null,
+  };
+  listeners.get('nimi:state-change')({ detail: { snapshot: shell.snapshot } });
+  assert.deepEqual(state, EMPTY_REMOTE_SHELL_STATE);
+
+  dispose();
+});

@@ -9,6 +9,7 @@ import {
   resolveRemoteShellState,
   subscribeNimiShellLifecycle,
   type RemoteShellState,
+  type ShellResolveOptions,
 } from './shell-state.js';
 import '../styles.css';
 import './remote.css';
@@ -23,9 +24,9 @@ function RemoteWorkspace({ kind }: { kind: 'web' | 'android' }) {
 
     void waitForNimiShell().then((shell) => {
       if (!active) return;
-      const sync = () => {
+      const sync = (options?: ShellResolveOptions) => {
         if (!active) return;
-        setShellState((previous) => resolveRemoteShellState(shell, previous, kind));
+        setShellState((previous) => resolveRemoteShellState(shell, previous, kind, options));
       };
       const handleRevoked = () => {
         if (!active) return;

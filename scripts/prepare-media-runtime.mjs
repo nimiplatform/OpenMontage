@@ -128,10 +128,15 @@ export async function prepareMediaRuntime(appRoot, resourcesDirectory) {
       }
     }
     await extract(pipArchive, sitePackages, appRoot);
-    // Embedded Python ignores PYTHONNOUSERSITE. Keep its search path inside the package.
-    if (!MACOS) await writeFile(path.join(pythonRoot, 'python314._pth'), `python314.zip\n.\n${dependencyDir}\n../app\n`);
-    const environment = { ...process.env, PATH: path.dirname(node) + path.delimiter + process.env.PATH, PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1' };
-    await run(python, ['-m', 'pip', 'install', '--disable-pip-version-check', '--no-compile', '--no-warn-script-location', '--only-binary=:all:', '--target', sitePackages, '-r', path.join(appRoot, 'app_runtime/requirements-media.txt')], appRoot, environment);
+    if (MACOS) {
+      // Keep isolated mode (-I) able to resolve app_runtime.media_worker inside the packaged app tree.
+      await writeFile(path.join(sitePackages, 'openmontage-app.pth'), '../../../../app\n');
+    } else {
+      // Embedded Python ignores PYTHONNOUSERSITE. Keep its search path inside the package.
+      await writeFile(path.join(pythonRoot, 'python314._pth'), `python314.zip\n.\n${dependencyDir}\n../app\n`);
+    }
+    const environment = { ...process.env, PATH: path.dirname(node) + path.delimiter + process.env.PATH, PYTHONNOUSERSITE: '1', PYTHONDONTWRITEBYTECODE: '1', PYTHONUTF8: '1' };
+    await run(python, ['-I', '-B', '-X', 'utf8', '-m', 'pip', 'install', '--disable-pip-version-check', '--no-compile', '--no-warn-script-location', '--only-binary=:all:', '--target', sitePackages, '-r', path.join(appRoot, 'app_runtime/requirements-media.txt')], appRoot, environment);
 
     const files = [
       'app_runtime/__init__.py', 'app_runtime/media_worker.py', 'app_runtime/checkpoint_worker.py', 'app_runtime/pipeline_context.py', 'app_runtime/requirements-media.txt',
@@ -151,8 +156,12 @@ export async function prepareMediaRuntime(appRoot, resourcesDirectory) {
       await mkdir(path.dirname(destination), { recursive: true });
       await copyFile(path.join(appRoot, relative), destination);
     }
+    const skipBytecode = (source) => {
+      const base = path.basename(source);
+      return base !== '__pycache__' && !base.endsWith('.pyc') && !base.endsWith('.pyo');
+    };
     for (const relative of ['pipeline_defs', 'skills/pipelines', 'schemas/artifacts']) {
-      await cp(path.join(appRoot, relative), path.join(sourceRoot, relative), { recursive: true });
+      await cp(path.join(appRoot, relative), path.join(sourceRoot, relative), { recursive: true, filter: skipBytecode });
     }
     const composer = path.join(sourceRoot, 'remotion-composer');
     process.stdout.write('[OpenMontage] Building the bundled image composition\n');
@@ -168,6 +177,8 @@ export async function prepareMediaRuntime(appRoot, resourcesDirectory) {
       if (!target.startsWith(path.resolve(runtimeRoot) + path.sep)) throw new Error('Unexpected media build cache directory.');
       await rm(target, { recursive: true, force: true });
     }
+    await removePythonBytecode(sourceRoot);
+    await removePythonBytecode(sitePackages);
     await copyFile(path.join(appRoot, 'LICENSE'), path.join(runtimeRoot, 'OPENMONTAGE-LICENSE'));
     await copyFile(path.join(appRoot, 'THIRD_PARTY_NOTICES.md'), path.join(runtimeRoot, 'THIRD_PARTY_NOTICES.md'));
     await cp(path.join(appRoot, 'licenses'), path.join(runtimeRoot, 'licenses'), { recursive: true });
@@ -179,5 +190,27 @@ export async function prepareMediaRuntime(appRoot, resourcesDirectory) {
   } finally {
     if (path.dirname(temporary) !== buildRoot) throw new Error('Unexpected media build cleanup directory.');
     await rm(temporary, { recursive: true, force: true });
+  }
+}
+
+async function removePythonBytecode(rootDir) {
+  let entries;
+  try {
+    entries = await readdir(rootDir, { withFileTypes: true });
+  } catch (error) {
+    if (error?.code === 'ENOENT') return;
+    throw error;
+  }
+  for (const entry of entries) {
+    const full = path.join(rootDir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === '__pycache__') {
+        await rm(full, { recursive: true, force: true });
+      } else {
+        await removePythonBytecode(full);
+      }
+    } else if (entry.name.endsWith('.pyc') || entry.name.endsWith('.pyo')) {
+      await rm(full, { force: true });
+    }
   }
 }
