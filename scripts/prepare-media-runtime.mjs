@@ -178,7 +178,8 @@ export async function prepareMediaRuntime(appRoot, resourcesDirectory) {
       await rm(target, { recursive: true, force: true });
     }
     await removePythonBytecode(sourceRoot);
-    await removePythonBytecode(sitePackages);
+    // The macOS Python archive also ships bytecode in the standard library.
+    await removePythonBytecode(pythonRoot);
     await copyFile(path.join(appRoot, 'LICENSE'), path.join(runtimeRoot, 'OPENMONTAGE-LICENSE'));
     await copyFile(path.join(appRoot, 'THIRD_PARTY_NOTICES.md'), path.join(runtimeRoot, 'THIRD_PARTY_NOTICES.md'));
     await cp(path.join(appRoot, 'licenses'), path.join(runtimeRoot, 'licenses'), { recursive: true });
