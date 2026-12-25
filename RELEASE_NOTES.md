@@ -1,3 +1,7 @@
+# 0.1.7
+
+- Publish dual-platform macOS and Windows desktop release.
+
 # 0.1.6
 
 - The editor checks the current PC connection when you return to a project. If access ends, the old session can no longer authorize a task.
